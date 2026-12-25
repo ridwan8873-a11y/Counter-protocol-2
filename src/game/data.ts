@@ -784,6 +784,8 @@ export const DEFAULT_PROFILE: PlayerProfile = {
 
 export const DEFAULT_SETTINGS: GameSettings = {
   touchSensitivity: 1.0,
+  adsSensitivity: 0.55,
+  gyroSensitivity: 1.0,
   graphics: 'med',
   volume: 0.75,
   hudOpacity: 0.92,

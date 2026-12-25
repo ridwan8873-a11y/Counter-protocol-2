@@ -721,4 +721,107 @@ export function createAwningStripeTexture(primary = '#b4533c', secondary = '#e8d
   return finalizeTexture(c, 1, 1, true);
 }
 
+const bumpTexCache = new Map<string, THREE.CanvasTexture>();
 
+/**
+ * Generates and caches a linear-space (NoColorSpace) grayscale bump/relief texture
+ * for PBR MeshStandardMaterial micro-detail on Android & desktop without external assets.
+ */
+export function createSurfaceBumpTexture(
+  variant: 'sand' | 'stone' | 'stucco' | 'concrete' | 'wood',
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const key = `${variant}_${repeatX}_${repeatY}`;
+  const cached = bumpTexCache.get(key);
+  if (cached) return cached;
+
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  if (variant === 'sand') {
+    for (let y = 0; y < size; y += 16) {
+      const grad = ctx.createLinearGradient(0, y, 0, y + 16);
+      grad.addColorStop(0, '#6c6c6c');
+      grad.addColorStop(0.5, '#9d9d9d');
+      grad.addColorStop(1, '#6c6c6c');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, y, size, 16);
+    }
+    for (let i = 0; i < 420; i++) {
+      const x = (i * 53 + (i % 7) * 19) % size;
+      const y = (i * 29 + (i % 11) * 13) % size;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.16)';
+      ctx.fillRect(x, y, 2, 2);
+    }
+  } else if (variant === 'stone') {
+    ctx.strokeStyle = '#383838';
+    ctx.lineWidth = 3;
+    for (let y = 0; y < size; y += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(size, y);
+      ctx.stroke();
+      const off = (y / 32) % 2 === 0 ? 0 : 16;
+      for (let x = off; x < size; x += 32) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + 32);
+        ctx.stroke();
+      }
+    }
+    for (let i = 0; i < 360; i++) {
+      const x = (i * 41) % size;
+      const y = (i * 67) % size;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.14)';
+      ctx.fillRect(x, y, 2, 2);
+    }
+  } else if (variant === 'wood') {
+    for (let y = 0; y < size; y += 21) {
+      ctx.fillStyle = y % 42 === 0 ? '#929292' : '#7a7a7a';
+      ctx.fillRect(0, y, size, 19);
+      ctx.fillStyle = '#3b3b3b';
+      ctx.fillRect(0, y + 19, size, 2);
+    }
+    ctx.strokeStyle = '#404040';
+    ctx.lineWidth = 9;
+    ctx.strokeRect(4, 4, size - 8, size - 8);
+  } else if (variant === 'stucco') {
+    for (let i = 0; i < 650; i++) {
+      const x = (i * 73 + (i % 5) * 17) % size;
+      const y = (i * 37 + (i % 9) * 13) % size;
+      const v = i % 2 === 0 ? 156 : 104;
+      ctx.fillStyle = `rgba(${v},${v},${v},0.32)`;
+      ctx.fillRect(x, y, 3, 2);
+    }
+    ctx.fillStyle = '#5a5a5a';
+    ctx.fillRect(0, Math.floor(size * 0.72), size, 3);
+  } else {
+    // concrete slab micro-pitting + seams
+    ctx.strokeStyle = '#484848';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, size - 2, size - 2);
+    ctx.beginPath();
+    ctx.moveTo(size / 2, 0);
+    ctx.lineTo(size / 2, size);
+    ctx.moveTo(0, size / 2);
+    ctx.lineTo(size, size / 2);
+    ctx.stroke();
+    for (let i = 0; i < 420; i++) {
+      const x = (i * 59) % size;
+      const y = (i * 83) % size;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.14)';
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  const tex = finalizeTexture(c, repeatX, repeatY, false);
+  bumpTexCache.set(key, tex);
+  return tex;
+}

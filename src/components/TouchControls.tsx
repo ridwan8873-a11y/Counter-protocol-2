@@ -127,7 +127,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     engineRef.current?.setFireHeld(false);
   };
 
-  const canScope = WEAPONS[hud.activeWeapon]?.canScope;
+  const activeWeaponDef = WEAPONS[hud.activeWeapon];
+  const canScope = activeWeaponDef?.canScope;
+  const isLowAmmo = activeWeaponDef && activeWeaponDef.magSize > 1 && hud.ammoInMag <= Math.ceil(activeWeaponDef.magSize * 0.25);
   // Clamp scale so buttons never collide with status bars on compact phone heights
   const safeScale = Math.max(0.8, Math.min(1.25, buttonScale));
 
@@ -235,9 +237,15 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               e.stopPropagation();
               engineRef.current?.startReload();
             }}
-            className="w-11 h-11 rounded-full border border-white/25 bg-black/45 active:bg-white/20 text-white flex items-center justify-center select-none"
+            className={`w-11 h-11 rounded-full border active:bg-white/20 flex items-center justify-center select-none ${
+              hud.reloading
+                ? 'border-[#F5B700] bg-[#F5B700]/20 text-[#F5B700]'
+                : isLowAmmo
+                  ? 'border-amber-400/80 bg-black/55 text-amber-300'
+                  : 'border-white/25 bg-black/45 text-white'
+            }`}
           >
-            <RotateCw className="w-4 h-4 pointer-events-none" />
+            <RotateCw className={`w-4 h-4 pointer-events-none ${hud.reloading ? 'animate-spin' : ''}`} />
           </button>
         </div>
 

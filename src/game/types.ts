@@ -1,6 +1,7 @@
 export type GameMode = 'competitive' | 'deathmatch' | 'practice';
 export type MapId = 'de_sandstorm' | 'de_fracture';
-export type Difficulty = 'easy' | 'normal' | 'hard';
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'expert';
+export type SurfaceType = 'concrete' | 'sand' | 'metal' | 'wood';
 export type Team = 'CT' | 'T';
 export type WeaponId =
   | 'ak47'
@@ -152,6 +153,8 @@ export interface CrosshairSettings {
 
 export interface GameSettings {
   touchSensitivity: number; // 0.3 - 2.5
+  adsSensitivity: number; // 0.2 - 1.5
+  gyroSensitivity: number; // 0.2 - 2.5
   graphics: GraphicsQuality;
   volume: number; // 0 - 1
   hudOpacity: number; // 0.35 - 1
@@ -259,6 +262,7 @@ export interface HudSnapshot {
   interactLabel: string;
   flashAlpha: number;
   damageFlash: number;
+  killFlash?: number;
   damageIndicators: DamageIndicator[];
   hitMarker: 'none' | 'body' | 'head' | 'kill';
   radioCallout: { text: string; team: Team } | null;

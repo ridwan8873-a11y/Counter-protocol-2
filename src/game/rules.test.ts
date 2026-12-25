@@ -10,12 +10,18 @@ import {
   calculateWeaponDamage,
   clampMoney,
   collidesWithAABB,
+  computeBotDeathPose,
+  computeBotLodTier,
+  computeSpatialAudio,
   evaluateGroundSurfaceHeight,
   findNearestWaypoint,
   findWaypointPath,
   getBombBeepInterval,
+  getBotDifficultyStats,
   getFlashIntensity,
+  getFxCaps,
   getRankForRating,
+  getSurfaceType,
   incrementMissionProgress,
   isSegmentClearAABB,
   pickRandomCTSetup,
@@ -288,5 +294,71 @@ test('randomized bot routing explores alternate flank lanes and valid tactical p
   assert.ok(strats.size >= 3, `Expected varied T strats across rounds, got: ${[...strats].join(', ')}`);
 });
 
+test('Phase 1 recoil signatures are distinct per weapon (AK-47 vs M4A1-S vs Deagle)', () => {
+  const ak8 = sampleSprayPattern('ak47', 8);
+  const m48 = sampleSprayPattern('m4a1s', 8);
+  const deag3 = sampleSprayPattern('deagle', 3);
+  assert.ok(ak8.pitch > m48.pitch, `AK-47 recoil (${ak8.pitch}) should exceed M4A1-S (${m48.pitch})`);
+  assert.ok(Math.abs(ak8.yaw) > 0, 'AK-47 should introduce horizontal weave by shot 8');
+  assert.ok(deag3.pitch > sampleSprayPattern('ak47', 3).pitch, 'Deagle should have sharper vertical snap per shot');
+});
 
+test('computeSpatialAudio produces accurate stereo pan and distance attenuation', () => {
+  // Listener facing -Z (yaw = 0): +X is right, -X is left
+  const right = computeSpatialAudio(0, 0, 0, 10, 0, 48);
+  const left = computeSpatialAudio(0, 0, 0, -10, 0, 48);
+  const far = computeSpatialAudio(0, 0, 0, 60, 0, 48);
+  const close = computeSpatialAudio(0, 0, 0, 2, 0, 48);
+
+  assert.ok(right.pan > 0.7, `Expected right pan > 0.7, got ${right.pan}`);
+  assert.ok(left.pan < -0.7, `Expected left pan < -0.7, got ${left.pan}`);
+  assert.equal(far.gain, 0);
+  assert.ok(close.gain > right.gain);
+});
+
+test('getSurfaceType classifies sand, concrete, metal, and elevated wood accurately', () => {
+  assert.equal(getSurfaceType('de_sandstorm', 0, 0, 0), 'sand');
+  assert.equal(getSurfaceType('de_sandstorm', 28, 10, 0), 'concrete');
+  assert.equal(getSurfaceType('de_sandstorm', 0, 0, 2.2), 'wood');
+  assert.equal(getSurfaceType('de_fracture', 32, -18, 0), 'metal');
+  assert.equal(getSurfaceType('de_fracture', 0, 0, 0), 'concrete');
+});
+
+test('getBotDifficultyStats scales reaction time, accuracy, and gunfire hearing across tiers', () => {
+  const easy = getBotDifficultyStats('easy');
+  const normal = getBotDifficultyStats('normal');
+  const hard = getBotDifficultyStats('hard');
+  const expert = getBotDifficultyStats('expert');
+
+  assert.ok(expert.accuracy > hard.accuracy && hard.accuracy > normal.accuracy && normal.accuracy > easy.accuracy);
+  assert.ok(
+    expert.reactionTime < hard.reactionTime &&
+      hard.reactionTime < normal.reactionTime &&
+      normal.reactionTime < easy.reactionTime
+  );
+  assert.ok(expert.hearsGunfireDist > hard.hearsGunfireDist && hard.hearsGunfireDist > normal.hearsGunfireDist);
+});
+
+test('Phase 2 bot LOD tiers and multi-joint death pose scale smoothly', () => {
+  assert.equal(computeBotLodTier(8), 'full');
+  assert.equal(computeBotLodTier(28), 'mid');
+  assert.equal(computeBotLodTier(52), 'far');
+
+  const start = computeBotDeathPose(0);
+  const mid = computeBotDeathPose(0.5);
+  const end = computeBotDeathPose(1);
+  assert.equal(start.bodyPitch, 0);
+  assert.ok(mid.kneeBend > 0.5, 'Knees should buckle mid-collapse');
+  assert.ok(end.bodyPitch < -1.3 && end.hipDrop > 0.4, 'Torso should slump flat to ground on death');
+});
+
+test('Phase 3 getFxCaps enforces tighter FX budgets on low graphics for mobile performance', () => {
+  const low = getFxCaps('low');
+  const med = getFxCaps('med');
+  assert.ok(low.maxParticles > 0 && low.maxParticles <= med.maxParticles);
+  assert.ok(low.maxDecals > 0 && low.maxDecals <= med.maxDecals);
+  assert.ok(low.maxShells > 0 && low.maxShells <= med.maxShells);
+  assert.ok(low.maxTracers > 0 && low.maxTracers <= med.maxTracers);
+  assert.ok(low.particleScale > 0 && low.particleScale <= med.particleScale);
+});
 

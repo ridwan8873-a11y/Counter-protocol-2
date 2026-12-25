@@ -12,6 +12,7 @@ import {
   createFractureSiteDecalTexture,
   createHazardStripeTexture,
   createSlateGridTexture,
+  createSurfaceBumpTexture,
   createWallSignTexture,
   createWoodCrateTexture,
 } from './textures';
@@ -81,20 +82,57 @@ function buildFractureMap(): BuiltMap {
   const doorTex = createBombDoorTexture();
   const hazardTex = createHazardStripeTexture(4, 1);
 
+  const concreteBump = createSurfaceBumpTexture('concrete', 4, 4);
+  const asphaltBump = createSurfaceBumpTexture('concrete', 3, 3);
+  const wallBump = createSurfaceBumpTexture('concrete', 2.5, 1);
+  const woodBump = createSurfaceBumpTexture('wood', 1, 1);
+
   const slateBaseMat = new THREE.MeshBasicMaterial({ map: slateGridTex });
-  const concreteFloorMat = new THREE.MeshLambertMaterial({ color: 0xcfc9bd, map: floorTex });
-  const asphaltMat = new THREE.MeshLambertMaterial({
+  const concreteFloorMat = new THREE.MeshStandardMaterial({
+    color: 0xcfc9bd,
+    map: floorTex,
+    bumpMap: concreteBump,
+    bumpScale: 0.035,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+  const asphaltMat = new THREE.MeshStandardMaterial({
     color: 0x808790,
     map: asphaltTex,
+    bumpMap: asphaltBump,
+    bumpScale: 0.045,
+    roughness: 0.92,
+    metalness: 0.05,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const wallMat = new THREE.MeshLambertMaterial({ color: 0xc7c6c0, map: wallTex });
-  const copingMat = new THREE.MeshLambertMaterial({ color: 0x767c84 });
-  const darkConcreteMat = new THREE.MeshLambertMaterial({ color: 0x5c626b });
-  const orangeFloorMat = new THREE.MeshLambertMaterial({ color: 0xbe8b60, map: floorTex });
-  const blueFloorMat = new THREE.MeshLambertMaterial({ color: 0x5c83a5, map: floorTex });
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0xc7c6c0,
+    map: wallTex,
+    bumpMap: wallBump,
+    bumpScale: 0.03,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  const copingMat = new THREE.MeshStandardMaterial({ color: 0x767c84, roughness: 0.72, metalness: 0.14 });
+  const darkConcreteMat = new THREE.MeshStandardMaterial({ color: 0x5c626b, roughness: 0.86, metalness: 0.08 });
+  const orangeFloorMat = new THREE.MeshStandardMaterial({
+    color: 0xbe8b60,
+    map: floorTex,
+    bumpMap: concreteBump,
+    bumpScale: 0.03,
+    roughness: 0.84,
+    metalness: 0.04,
+  });
+  const blueFloorMat = new THREE.MeshStandardMaterial({
+    color: 0x5c83a5,
+    map: floorTex,
+    bumpMap: concreteBump,
+    bumpScale: 0.03,
+    roughness: 0.82,
+    metalness: 0.06,
+  });
   const orangeStripeMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
   const blueStripeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const yellowHazardMat = new THREE.MeshBasicMaterial({
@@ -104,13 +142,41 @@ function buildFractureMap(): BuiltMap {
     polygonOffsetUnits: -2,
   });
   const yellowBeaconMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
-  const steelMat = new THREE.MeshLambertMaterial({ color: 0x3d444e });
-  const doorMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: doorTex });
-  const genMat = new THREE.MeshLambertMaterial({ color: 0x6b7280 });
-  const bldgLightMat = new THREE.MeshLambertMaterial({ color: 0xd1cec5, map: wallTex });
-  const bldgWarmMat = new THREE.MeshLambertMaterial({ color: 0xc2b29b, map: wallTex });
-  const bldgSlateMat = new THREE.MeshLambertMaterial({ color: 0x8b95a3, map: wallTex });
-  const windowGlassMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x454e59, roughness: 0.36, metalness: 0.78 });
+  const doorMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: doorTex,
+    bumpMap: woodBump,
+    bumpScale: 0.04,
+    roughness: 0.78,
+    metalness: 0.12,
+  });
+  const genMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.55, metalness: 0.45 });
+  const bldgLightMat = new THREE.MeshStandardMaterial({
+    color: 0xd1cec5,
+    map: wallTex,
+    bumpMap: wallBump,
+    bumpScale: 0.028,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  const bldgWarmMat = new THREE.MeshStandardMaterial({
+    color: 0xc2b29b,
+    map: wallTex,
+    bumpMap: wallBump,
+    bumpScale: 0.028,
+    roughness: 0.9,
+    metalness: 0.03,
+  });
+  const bldgSlateMat = new THREE.MeshStandardMaterial({
+    color: 0x8b95a3,
+    map: wallTex,
+    bumpMap: wallBump,
+    bumpScale: 0.028,
+    roughness: 0.76,
+    metalness: 0.18,
+  });
+  const windowGlassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.14, metalness: 0.82 });
 
   const addBox = (
     x: number,
@@ -665,7 +731,14 @@ function buildFractureMap(): BuiltMap {
   ];
   const crateInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshLambertMaterial({ color: 0xffffff, map: crateTex }),
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: crateTex,
+      bumpMap: woodBump,
+      bumpScale: 0.045,
+      roughness: 0.84,
+      metalness: 0.04,
+    }),
     crateSpecs.length
   );
   crateInst.castShadow = true;
@@ -888,27 +961,107 @@ function buildSandstormMap(): BuiltMap {
   const awningRedTex = createAwningStripeTexture('#b6533a', '#ebddc2');
   const awningBlueTex = createAwningStripeTexture('#486882', '#e4e8ec');
 
-  const sandGroundMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: sandTex });
-  const sandDarkMat = new THREE.MeshLambertMaterial({ color: 0xd9bf96, map: sandTileTex });
-  const limestoneMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: limestoneTex });
-  const ctSlateMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: slateTex });
-  const wallAdobeMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: adobeTex });
-  const wallCreamMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: creamTex });
-  const wallOchreMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: ochreTex });
-  const stoneTrimMat = new THREE.MeshLambertMaterial({ color: 0xa48e6f });
-  const plinthDarkMat = new THREE.MeshLambertMaterial({ color: 0x776651 });
-  const terracottaMat = new THREE.MeshLambertMaterial({ color: 0xb26646 });
-  const darkWoodMat = new THREE.MeshLambertMaterial({ color: 0x523924 });
-  const steelMat = new THREE.MeshLambertMaterial({ color: 0x3f4a57 });
+  const sandBump = createSurfaceBumpTexture('sand', 5, 5);
+  const sandTileBump = createSurfaceBumpTexture('sand', 2.5, 2.5);
+  const stoneBump = createSurfaceBumpTexture('stone', 3, 3);
+  const stuccoBump = createSurfaceBumpTexture('stucco', 2.5, 1);
+  const woodBump = createSurfaceBumpTexture('wood', 1, 1);
+
+  const sandGroundMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: sandTex,
+    bumpMap: sandBump,
+    bumpScale: 0.045,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const sandDarkMat = new THREE.MeshStandardMaterial({
+    color: 0xd9bf96,
+    map: sandTileTex,
+    bumpMap: sandTileBump,
+    bumpScale: 0.04,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const limestoneMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: limestoneTex,
+    bumpMap: stoneBump,
+    bumpScale: 0.04,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+  const ctSlateMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: slateTex,
+    bumpMap: stoneBump,
+    bumpScale: 0.038,
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+  const wallAdobeMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: adobeTex,
+    bumpMap: stuccoBump,
+    bumpScale: 0.036,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const wallCreamMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: creamTex,
+    bumpMap: stuccoBump,
+    bumpScale: 0.034,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+  const wallOchreMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: ochreTex,
+    bumpMap: stuccoBump,
+    bumpScale: 0.036,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const stoneTrimMat = new THREE.MeshStandardMaterial({ color: 0xa48e6f, roughness: 0.86, metalness: 0.04 });
+  const plinthDarkMat = new THREE.MeshStandardMaterial({ color: 0x776651, roughness: 0.9, metalness: 0.04 });
+  const terracottaMat = new THREE.MeshStandardMaterial({ color: 0xb26646, roughness: 0.84, metalness: 0.03 });
+  const darkWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x523924,
+    bumpMap: woodBump,
+    bumpScale: 0.035,
+    roughness: 0.84,
+    metalness: 0.04,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x455161, roughness: 0.36, metalness: 0.78 });
   const cableMat = new THREE.MeshBasicMaterial({ color: 0x262c34 });
-  const doorMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: doorTex });
+  const doorMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: doorTex,
+    bumpMap: woodBump,
+    bumpScale: 0.045,
+    roughness: 0.8,
+    metalness: 0.14,
+  });
   const windowMat = new THREE.MeshBasicMaterial({ map: winTex });
-  const awningRedMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: awningRedTex, side: THREE.DoubleSide });
-  const awningBlueMat = new THREE.MeshLambertMaterial({ color: 0xffffff, map: awningBlueTex, side: THREE.DoubleSide });
+  const awningRedMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: awningRedTex,
+    roughness: 0.92,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+  const awningBlueMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: awningBlueTex,
+    roughness: 0.92,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
   const lampGlowMat = new THREE.MeshBasicMaterial({ color: 0xfff0c2 });
-  const palmTrunkMat = new THREE.MeshLambertMaterial({ color: 0x6f5137 });
-  const palmLeafMat = new THREE.MeshLambertMaterial({ color: 0x4f7539, side: THREE.DoubleSide });
-  const acUnitMat = new THREE.MeshLambertMaterial({ color: 0xc2c7cc });
+  const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x6f5137, roughness: 0.94, metalness: 0.02 });
+  const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x4f7539, roughness: 0.78, metalness: 0.02, side: THREE.DoubleSide });
+  const acUnitMat = new THREE.MeshStandardMaterial({ color: 0xc2c7cc, roughness: 0.45, metalness: 0.55 });
   const orangeStripeMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
   const blueStripeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const yellowHazardMat = new THREE.MeshBasicMaterial({
@@ -1989,7 +2142,14 @@ function buildSandstormMap(): BuiltMap {
   // === 8. X-BOX (ICONIC MARKED BOOST CRATE) + INSTANCED CRATES & SANDBAGS ===
   const xBoxMesh = new THREE.Mesh(
     new THREE.BoxGeometry(1.9, 0.95, 1.9),
-    new THREE.MeshLambertMaterial({ color: 0xffffff, map: xBoxTex })
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: xBoxTex,
+      bumpMap: woodBump,
+      bumpScale: 0.048,
+      roughness: 0.85,
+      metalness: 0.04,
+    })
   );
   xBoxMesh.position.set(-2.0, 0.475, 10.65);
   xBoxMesh.castShadow = true;
@@ -2037,7 +2197,14 @@ function buildSandstormMap(): BuiltMap {
 
   const crateInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshLambertMaterial({ color: 0xffffff, map: crateTex }),
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: crateTex,
+      bumpMap: woodBump,
+      bumpScale: 0.045,
+      roughness: 0.84,
+      metalness: 0.04,
+    }),
     crateSpecs.length
   );
   crateInst.castShadow = true;

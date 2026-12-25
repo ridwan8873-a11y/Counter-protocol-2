@@ -209,7 +209,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
   const cycleDifficulty = () => {
     soundManager.play('ui_click', 0.45);
-    const order: Difficulty[] = ['easy', 'normal', 'hard'];
+    const order: Difficulty[] = ['easy', 'normal', 'hard', 'expert'];
     onDifficultyChange(order[(order.indexOf(difficulty) + 1) % order.length]);
   };
   const toggleTeam = () => {
@@ -931,6 +931,38 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     step="0.1"
                     value={settings.touchSensitivity}
                     onChange={(e) => onSettingsChange({ ...settings, touchSensitivity: parseFloat(e.target.value) })}
+                    className="cp2-slider"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5 text-xs text-slate-300">
+                  <div className="flex justify-between">
+                    <span>Sensitivitas ADS / Scope</span>
+                    <span className="font-mono-tech text-[#F5B700]">{settings.adsSensitivity.toFixed(2)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.2"
+                    max="1.2"
+                    step="0.05"
+                    value={settings.adsSensitivity}
+                    onChange={(e) => onSettingsChange({ ...settings, adsSensitivity: parseFloat(e.target.value) })}
+                    className="cp2-slider"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5 text-xs text-slate-300">
+                  <div className="flex justify-between">
+                    <span>Sensitivitas Gyroscope</span>
+                    <span className="font-mono-tech text-[#F5B700]">{settings.gyroSensitivity.toFixed(1)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.2"
+                    max="2.5"
+                    step="0.1"
+                    value={settings.gyroSensitivity}
+                    onChange={(e) => onSettingsChange({ ...settings, gyroSensitivity: parseFloat(e.target.value) })}
                     className="cp2-slider"
                   />
                 </label>

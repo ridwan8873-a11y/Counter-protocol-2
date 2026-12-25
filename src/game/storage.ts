@@ -54,6 +54,14 @@ export function loadSettings(): GameSettings {
     return {
       ...structuredClone(DEFAULT_SETTINGS),
       ...parsed,
+      adsSensitivity:
+        typeof parsed.adsSensitivity === 'number' && Number.isFinite(parsed.adsSensitivity)
+          ? parsed.adsSensitivity
+          : DEFAULT_SETTINGS.adsSensitivity,
+      gyroSensitivity:
+        typeof parsed.gyroSensitivity === 'number' && Number.isFinite(parsed.gyroSensitivity)
+          ? parsed.gyroSensitivity
+          : DEFAULT_SETTINGS.gyroSensitivity,
       crosshair: {
         ...DEFAULT_SETTINGS.crosshair,
         ...(parsed.crosshair ?? {}),

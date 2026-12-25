@@ -1,12 +1,16 @@
 import { MISSIONS, RANKS, SKINABLE_WEAPONS, SKIN_LIST, WEAPONS } from './data';
 import type {
   AABB,
+  Difficulty,
+  GraphicsQuality,
   GroundSurface,
   HitZone,
+  MapId,
   MissionProgress,
   PlayerProfile,
   RankDef,
   SkinId,
+  SurfaceType,
   Team,
   Waypoint,
   WeaponDef,
@@ -142,7 +146,7 @@ export function calculateSpread(input: SpreadInput): number {
 }
 
 /**
- * Deterministic CS2-style recoil offset (pitch/yaw in radians) for shot index.
+ * Deterministic CS2-style recoil offset (pitch/yaw in radians) with unique weapon signatures.
  * Shot #1 always fires dead-on with zero recoil offset; kick begins from shot #2.
  */
 export function sampleSprayPattern(weaponId: WeaponId, shotIndex: number): { pitch: number; yaw: number } {
@@ -151,15 +155,198 @@ export function sampleSprayPattern(weaponId: WeaponId, shotIndex: number): { pit
     return { pitch: 0, yaw: 0 };
   }
   const n = Math.min(shotIndex - 1, 29);
-  // First 8 recoil shots pull mostly up; later shots weave left then right (T-shape)
+
+  if (weaponId === 'ak47') {
+    // Iconic heavy vertical climb (shots 2-9) then strong classic T-pattern weave left -> right
+    const pitch = Math.min(w.recoilMax, n <= 8 ? n * 0.0255 : 0.204 + (n - 8) * 0.0022);
+    let yaw = 0;
+    if (n >= 5 && n < 13) yaw = -0.008 * (n - 4);
+    else if (n >= 13 && n < 21) yaw = -0.064 + 0.0155 * (n - 12);
+    else if (n >= 21) yaw = 0.06 - 0.011 * (n - 20);
+    return { pitch, yaw };
+  }
+  if (weaponId === 'm4a1s') {
+    // Tighter, controllable vertical pull with mild predictable horizontal drift
+    const pitch = Math.min(w.recoilMax, n <= 7 ? n * 0.0165 : 0.1155 + (n - 7) * 0.003);
+    let yaw = 0;
+    if (n >= 5 && n < 12) yaw = 0.0045 * (n - 4);
+    else if (n >= 12) yaw = 0.0315 - 0.005 * (n - 11);
+    return { pitch, yaw };
+  }
+  if (weaponId === 'deagle') {
+    // High vertical snap requiring crisp tap recovery
+    const pitch = Math.min(w.recoilMax, n * 0.048);
+    const yaw = (n % 2 === 0 ? 1 : -1) * Math.min(0.02, n * 0.004);
+    return { pitch, yaw };
+  }
+  if (weaponId === 'famas') {
+    const pitch = Math.min(w.recoilMax, n <= 6 ? n * 0.018 : 0.108 + (n - 6) * 0.0035);
+    const yaw = n >= 4 ? Math.sin((n - 4) * 0.72) * 0.024 : 0;
+    return { pitch, yaw };
+  }
+  if (weaponId === 'galil') {
+    const pitch = Math.min(w.recoilMax, n <= 8 ? n * 0.021 : 0.168 + (n - 8) * 0.0028);
+    const yaw = n >= 5 ? -Math.sin((n - 5) * 0.58) * 0.034 : 0;
+    return { pitch, yaw };
+  }
+  if (weaponId === 'mp9' || weaponId === 'mac10') {
+    const pitch = Math.min(w.recoilMax, n * (weaponId === 'mac10' ? 0.016 : 0.013));
+    const yaw = n >= 4 ? Math.sin((n - 4) * 0.85) * 0.019 : 0;
+    return { pitch, yaw };
+  }
+
   const pitch = Math.min(w.recoilMax, n * w.recoilKick * (n <= 8 ? 1.0 : 0.38));
   let yaw = 0;
   if (n > 5) {
-    const wave = Math.sin((n - 5) * 0.55) * 0.022;
-    const drift = n < 16 ? -0.01 : 0.012;
-    yaw = wave + drift;
+    yaw = Math.sin((n - 5) * 0.55) * 0.02 + (n < 16 ? -0.008 : 0.01);
   }
   return { pitch, yaw };
+}
+
+export interface BotDifficultyStats {
+  accuracy: number;
+  speed: number;
+  reactionTime: number; // seconds before firing at newly visible target
+  fireIntervalMin: number;
+  fireIntervalRand: number;
+  headshotChance: number;
+  strafeSpeed: number;
+  hearsGunfireDist: number;
+}
+
+export function getBotDifficultyStats(difficulty: Difficulty): BotDifficultyStats {
+  switch (difficulty) {
+    case 'easy':
+      return {
+        accuracy: 0.2,
+        speed: 3.55,
+        reactionTime: 0.72,
+        fireIntervalMin: 0.62,
+        fireIntervalRand: 0.34,
+        headshotChance: 0.05,
+        strafeSpeed: 0,
+        hearsGunfireDist: 14,
+      };
+    case 'normal':
+      return {
+        accuracy: 0.36,
+        speed: 4.15,
+        reactionTime: 0.44,
+        fireIntervalMin: 0.42,
+        fireIntervalRand: 0.24,
+        headshotChance: 0.11,
+        strafeSpeed: 1.05,
+        hearsGunfireDist: 22,
+      };
+    case 'hard':
+      return {
+        accuracy: 0.54,
+        speed: 4.7,
+        reactionTime: 0.28,
+        fireIntervalMin: 0.29,
+        fireIntervalRand: 0.14,
+        headshotChance: 0.22,
+        strafeSpeed: 1.75,
+        hearsGunfireDist: 30,
+      };
+    case 'expert':
+      return {
+        accuracy: 0.68,
+        speed: 5.05,
+        reactionTime: 0.18,
+        fireIntervalMin: 0.22,
+        fireIntervalRand: 0.1,
+        headshotChance: 0.32,
+        strafeSpeed: 2.35,
+        hearsGunfireDist: 42,
+      };
+  }
+}
+
+/**
+ * Computes stereo pan (-1 left .. +1 right) and distance-attenuated gain (0..1)
+ * relative to player listener position & yaw.
+ */
+export function computeSpatialAudio(
+  listenerX: number,
+  listenerZ: number,
+  listenerYaw: number,
+  srcX: number,
+  srcZ: number,
+  maxDist = 48
+): { gain: number; pan: number } {
+  const dx = srcX - listenerX;
+  const dz = srcZ - listenerZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist >= maxDist) return { gain: 0, pan: 0 };
+  if (dist < 0.5) return { gain: 1, pan: 0 };
+
+  // Smooth inverse-square-like falloff tuned for readable tactical footsteps & gunfire
+  const norm = dist / maxDist;
+  const gain = Math.max(0.02, Math.pow(1 - norm, 1.55));
+
+  // Right vector for Three.js yaw (forward is -sin(yaw), -cos(yaw))
+  const rightX = Math.cos(listenerYaw);
+  const rightZ = -Math.sin(listenerYaw);
+  const dotRight = (dx * rightX + dz * rightZ) / dist;
+  const pan = Math.max(-0.92, Math.min(0.92, dotRight));
+  return { gain, pan };
+}
+
+export type BotLodTier = 'full' | 'mid' | 'far';
+
+/**
+ * Classifies actor animation/detail LOD tier by distance from camera
+ * to sustain smooth mobile frame rates without hiding silhouettes.
+ */
+export function computeBotLodTier(distance: number): BotLodTier {
+  if (distance <= 20) return 'full';
+  if (distance <= 40) return 'mid';
+  return 'far';
+}
+
+/**
+ * Computes multi-joint collapse angles during bot elimination (progress 0..1)
+ * so bots slump naturally instead of tipping over as a rigid box.
+ */
+export function computeBotDeathPose(progress: number): {
+  bodyPitch: number;
+  kneeBend: number;
+  hipDrop: number;
+  headPitch: number;
+  weaponDrop: number;
+} {
+  const t = Math.max(0, Math.min(1, progress));
+  const eased = 1 - Math.pow(1 - t, 3);
+  return {
+    bodyPitch: eased === 0 ? 0 : -1.48 * eased,
+    kneeBend: 1.05 * Math.sin(Math.min(1, t * 1.4) * Math.PI * 0.5),
+    hipDrop: 0.48 * eased,
+    headPitch: 0.36 * eased,
+    weaponDrop: eased === 0 ? 0 : -0.65 * eased,
+  };
+}
+
+/**
+ * Classifies ground material under (x, z) for distinct surface footsteps & landings.
+ */
+export function getSurfaceType(mapId: MapId, x: number, z: number, playerY = 0): SurfaceType {
+  // Elevated crates/platforms in both maps feel like wood/concrete
+  if (mapId === 'de_sandstorm') {
+    // CT Spawn & CT Ramp slate stone pavers + A Site / Catwalk limestone
+    if (x >= 19 && x <= 43 && z >= -5.5 && z <= 28.5) return 'concrete';
+    if (x >= 9.5 && x <= 19.5 && z >= 1.2 && z <= 11.8) return 'concrete';
+    if (x >= 10 && x <= 42 && z >= -36 && z <= -13.8) return 'concrete';
+    // Tunnels stone masonry
+    if (x >= -15.5 && x <= 7.5 && z >= 20 && z <= 35.5) return 'concrete';
+    // Elevated wooden crates (approximate)
+    if (playerY >= 1.9) return 'wood';
+    return 'sand';
+  }
+  // DE_FRACTURE: industrial facility — asphalt/concrete slabs & steel bridge catwalk
+  if (x >= 22 && x <= 46 && z >= -28 && z <= -10) return 'metal';
+  if (playerY >= 0.8) return 'wood';
+  return 'concrete';
 }
 
 export function clampMoney(amount: number): number {
@@ -599,7 +786,7 @@ export function findWaypointPath(
     }
     for (const nextId of neighbors) {
       if (visited.has(nextId) || !byId.has(nextId)) continue;
-      const stepCost = 1 + (randomize ? rng() * 1.15 : 0) + (penaltyIds?.has(nextId) ? 3.5 : 0);
+      const stepCost = 1 + (randomize ? rng() * 1.65 : 0) + (penaltyIds?.has(nextId) ? 3.5 : 0);
       const nextDist = bestDist + stepCost;
       if (nextDist < (dist.get(nextId) ?? Infinity)) {
         dist.set(nextId, nextDist);
@@ -611,3 +798,29 @@ export function findWaypointPath(
   return [];
 }
 
+export interface FxCaps {
+  maxParticles: number;
+  maxDecals: number;
+  maxShells: number;
+  maxTracers: number;
+  particleScale: number;
+}
+
+export function getFxCaps(graphics: GraphicsQuality): FxCaps {
+  if (graphics === 'low') {
+    return {
+      maxParticles: 36,
+      maxDecals: 20,
+      maxShells: 12,
+      maxTracers: 8,
+      particleScale: 0.6,
+    };
+  }
+  return {
+    maxParticles: 72,
+    maxDecals: 44,
+    maxShells: 24,
+    maxTracers: 16,
+    particleScale: 1,
+  };
+}

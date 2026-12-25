@@ -55,11 +55,21 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
     return m;
   };
 
+  const tagMag = (obj: THREE.Object3D) => {
+    obj.userData.baseY = obj.position.y;
+    group.userData.magMesh = obj;
+  };
+  const tagBolt = (obj: THREE.Object3D) => {
+    obj.userData.baseZ = obj.position.z;
+    group.userData.boltMesh = obj;
+  };
+
   if (weaponId === 'ak47') {
     // Receiver
     addPart(new THREE.BoxGeometry(0.068, 0.09, 0.34), bodyMat, 0, 0, 0);
     // Top dust cover
-    addPart(new THREE.BoxGeometry(0.06, 0.032, 0.26), darkMetal, 0, 0.05, 0.02);
+    const bolt = addPart(new THREE.BoxGeometry(0.06, 0.032, 0.26), darkMetal, 0, 0.05, 0.02);
+    tagBolt(bolt);
     // Barrel
     addPart(new THREE.CylinderGeometry(0.014, 0.014, 0.42, 8), darkMetal, 0, 0.022, -0.37, Math.PI / 2);
     // Gas tube
@@ -70,9 +80,21 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
     addPart(new THREE.BoxGeometry(0.056, 0.1, 0.28), woodMat, 0, -0.022, 0.29, -0.14);
     // Grip
     addPart(new THREE.BoxGeometry(0.044, 0.12, 0.056), rubberMat, 0, -0.095, 0.1, 0.32);
-    // Curved banana magazine (2 connected angled segments)
-    addPart(new THREE.BoxGeometry(0.042, 0.13, 0.072), darkMetal, 0, -0.095, -0.06, -0.22);
-    addPart(new THREE.BoxGeometry(0.04, 0.115, 0.068), bodyMat, 0, -0.17, -0.09, -0.52);
+    // Curved banana magazine (grouped so both segments detach together during reload)
+    const magGroup = new THREE.Group();
+    const magUpper = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.13, 0.072), darkMetal);
+    magUpper.position.set(0, -0.095, -0.06);
+    magUpper.rotation.set(-0.22, 0, 0);
+    magUpper.castShadow = true;
+    magUpper.receiveShadow = true;
+    const magLower = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.115, 0.068), bodyMat);
+    magLower.position.set(0, -0.17, -0.09);
+    magLower.rotation.set(-0.52, 0, 0);
+    magLower.castShadow = true;
+    magLower.receiveShadow = true;
+    magGroup.add(magUpper, magLower);
+    group.add(magGroup);
+    tagMag(magGroup);
     // Front sight & muzzle brake
     addPart(new THREE.BoxGeometry(0.018, 0.045, 0.018), darkMetal, 0, 0.052, -0.54);
     addPart(new THREE.CylinderGeometry(0.02, 0.02, 0.04, 8), accentMat, 0, 0.022, -0.58, Math.PI / 2);
@@ -80,7 +102,8 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
     // Upper + lower receiver
     addPart(new THREE.BoxGeometry(0.064, 0.088, 0.32), bodyMat, 0, 0.004, 0);
     // Top rail
-    addPart(new THREE.BoxGeometry(0.04, 0.02, 0.34), darkMetal, 0, 0.056, -0.02);
+    const bolt = addPart(new THREE.BoxGeometry(0.04, 0.02, 0.34), darkMetal, 0, 0.056, -0.02);
+    tagBolt(bolt);
     // Carry handle / optic base
     addPart(new THREE.BoxGeometry(0.042, 0.042, 0.14), darkMetal, 0, 0.082, 0.03);
     // Handguard quad rail
@@ -92,7 +115,8 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
     addPart(new THREE.CylinderGeometry(0.018, 0.018, 0.2, 8), darkMetal, 0, 0.008, 0.24, Math.PI / 2);
     addPart(new THREE.BoxGeometry(0.05, 0.12, 0.09), rubberMat, 0, -0.012, 0.34);
     // Straight mag & grip
-    addPart(new THREE.BoxGeometry(0.038, 0.17, 0.068), darkMetal, 0, -0.115, -0.08, -0.08);
+    const mag = addPart(new THREE.BoxGeometry(0.038, 0.17, 0.068), darkMetal, 0, -0.115, -0.08, -0.08);
+    tagMag(mag);
     addPart(new THREE.BoxGeometry(0.042, 0.115, 0.052), rubberMat, 0, -0.09, 0.08, 0.3);
   } else if (weaponId === 'awp') {
     // Heavy rifle chassis
@@ -115,11 +139,14 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
     // Scope rings & mag & bolt
     addPart(new THREE.BoxGeometry(0.04, 0.055, 0.025), darkMetal, 0, 0.068, -0.07);
     addPart(new THREE.BoxGeometry(0.04, 0.055, 0.025), darkMetal, 0, 0.068, 0.05);
-    addPart(new THREE.BoxGeometry(0.044, 0.08, 0.08), darkMetal, 0, -0.085, -0.08);
-    addPart(new THREE.CylinderGeometry(0.008, 0.008, 0.08, 6), accentMat, 0.055, 0.01, 0.08, 0, 0, Math.PI / 2.2);
+    const mag = addPart(new THREE.BoxGeometry(0.044, 0.08, 0.08), darkMetal, 0, -0.085, -0.08);
+    tagMag(mag);
+    const bolt = addPart(new THREE.CylinderGeometry(0.008, 0.008, 0.08, 6), accentMat, 0.055, 0.01, 0.08, 0, 0, Math.PI / 2.2);
+    tagBolt(bolt);
   } else if (weaponId === 'deagle') {
     // Chunky iconic triangular slide
-    addPart(new THREE.BoxGeometry(0.064, 0.068, 0.27), bodyMat, 0, 0.042, -0.04);
+    const slide = addPart(new THREE.BoxGeometry(0.064, 0.068, 0.27), bodyMat, 0, 0.042, -0.04);
+    tagBolt(slide);
     addPart(new THREE.BoxGeometry(0.052, 0.022, 0.25), darkMetal, 0, 0.08, -0.04);
     // Frame
     addPart(new THREE.BoxGeometry(0.058, 0.036, 0.21), darkMetal, 0, -0.004, -0.01);
@@ -130,7 +157,8 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
     addPart(new THREE.BoxGeometry(0.018, 0.022, 0.02), accentMat, 0, 0.095, -0.155);
   } else if (weaponId === 'usps') {
     // Slide & frame
-    addPart(new THREE.BoxGeometry(0.046, 0.05, 0.2), bodyMat, 0, 0.036, 0);
+    const slide = addPart(new THREE.BoxGeometry(0.046, 0.05, 0.2), bodyMat, 0, 0.036, 0);
+    tagBolt(slide);
     addPart(new THREE.BoxGeometry(0.044, 0.03, 0.18), darkMetal, 0, 0.002, 0.01);
     // Grip
     addPart(new THREE.BoxGeometry(0.04, 0.12, 0.058), rubberMat, 0, -0.068, 0.058, 0.22);
@@ -175,7 +203,8 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
   } else if (weaponId === 'galil') {
     // Budget T-side rifle: sleeker receiver, side-folding wire stock, long 35-rd mag
     addPart(new THREE.BoxGeometry(0.064, 0.085, 0.34), bodyMat, 0, 0, 0);
-    addPart(new THREE.BoxGeometry(0.056, 0.028, 0.24), darkMetal, 0, 0.048, 0.01);
+    const bolt = addPart(new THREE.BoxGeometry(0.056, 0.028, 0.24), darkMetal, 0, 0.048, 0.01);
+    tagBolt(bolt);
     addPart(new THREE.CylinderGeometry(0.013, 0.013, 0.4, 8), darkMetal, 0, 0.02, -0.35, Math.PI / 2);
     addPart(new THREE.BoxGeometry(0.066, 0.058, 0.2), darkMetal, 0, 0.012, -0.23);
     // Folding tubular stock
@@ -183,7 +212,8 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
     addPart(new THREE.BoxGeometry(0.02, 0.022, 0.26), darkMetal, 0, -0.048, 0.29, -0.1);
     addPart(new THREE.BoxGeometry(0.036, 0.095, 0.04), rubberMat, 0, -0.018, 0.42);
     addPart(new THREE.BoxGeometry(0.042, 0.11, 0.052), rubberMat, 0, -0.092, 0.09, 0.3);
-    addPart(new THREE.BoxGeometry(0.04, 0.18, 0.066), accentMat, 0, -0.125, -0.06, -0.22);
+    const mag = addPart(new THREE.BoxGeometry(0.04, 0.18, 0.066), accentMat, 0, -0.125, -0.06, -0.22);
+    tagMag(mag);
     addPart(new THREE.BoxGeometry(0.016, 0.04, 0.016), darkMetal, 0, 0.05, -0.5);
   } else if (weaponId === 'famas') {
     // Bullpup CT rifle with iconic oversized carry handle & rear magazine
@@ -197,31 +227,37 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
     addPart(new THREE.CylinderGeometry(0.018, 0.018, 0.04, 8), accentMat, 0, 0.018, -0.45, Math.PI / 2);
     // Forward grip & rear bullpup magazine
     addPart(new THREE.BoxGeometry(0.042, 0.115, 0.054), rubberMat, 0, -0.09, -0.06, 0.26);
-    addPart(new THREE.BoxGeometry(0.038, 0.15, 0.062), darkMetal, 0, -0.11, 0.16, -0.06);
+    const mag = addPart(new THREE.BoxGeometry(0.038, 0.15, 0.062), darkMetal, 0, -0.11, 0.16, -0.06);
+    tagMag(mag);
     addPart(new THREE.BoxGeometry(0.068, 0.11, 0.04), rubberMat, 0, -0.005, 0.27);
   } else if (weaponId === 'mp9') {
     // Compact CT SMG with folded side stock & vertical foregrip
     addPart(new THREE.BoxGeometry(0.058, 0.082, 0.26), bodyMat, 0, 0.01, -0.02);
-    addPart(new THREE.BoxGeometry(0.034, 0.016, 0.22), darkMetal, 0, 0.058, -0.02);
+    const bolt = addPart(new THREE.BoxGeometry(0.034, 0.016, 0.22), darkMetal, 0, 0.058, -0.02);
+    tagBolt(bolt);
     addPart(new THREE.CylinderGeometry(0.014, 0.014, 0.12, 8), accentMat, 0, 0.018, -0.2, Math.PI / 2);
     // Integrated foregrip & rear grip + long stick mag
     addPart(new THREE.BoxGeometry(0.036, 0.088, 0.038), rubberMat, 0, -0.068, -0.12, -0.08);
     addPart(new THREE.BoxGeometry(0.04, 0.12, 0.05), rubberMat, 0, -0.075, 0.05, 0.2);
-    addPart(new THREE.BoxGeometry(0.032, 0.16, 0.042), darkMetal, 0, -0.14, 0.055, 0.1);
+    const mag = addPart(new THREE.BoxGeometry(0.032, 0.16, 0.042), darkMetal, 0, -0.14, 0.055, 0.1);
+    tagMag(mag);
     addPart(new THREE.BoxGeometry(0.018, 0.042, 0.18), darkMetal, 0.035, 0.012, 0.14);
   } else if (weaponId === 'mac10') {
     // Boxy iconic T-side SMG with super long bottom mag
     addPart(new THREE.BoxGeometry(0.064, 0.088, 0.24), bodyMat, 0, 0.016, -0.02);
-    addPart(new THREE.BoxGeometry(0.056, 0.022, 0.19), darkMetal, 0, 0.066, -0.02);
+    const bolt = addPart(new THREE.BoxGeometry(0.056, 0.022, 0.19), darkMetal, 0, 0.066, -0.02);
+    tagBolt(bolt);
     addPart(new THREE.CylinderGeometry(0.016, 0.016, 0.1, 8), darkMetal, 0, 0.018, -0.19, Math.PI / 2);
     // Strap handle & super long straight magazine
     addPart(new THREE.BoxGeometry(0.044, 0.125, 0.054), rubberMat, 0, -0.082, 0.04, 0.12);
-    addPart(new THREE.BoxGeometry(0.034, 0.18, 0.046), accentMat, 0, -0.17, 0.048, 0.06);
+    const mag = addPart(new THREE.BoxGeometry(0.034, 0.18, 0.046), accentMat, 0, -0.17, 0.048, 0.06);
+    tagMag(mag);
     // Wire stock cap
     addPart(new THREE.BoxGeometry(0.05, 0.06, 0.02), darkMetal, 0, 0.012, 0.12);
   } else if (weaponId === 'glock18') {
     // Blocky T-side starter pistol without suppressor
-    addPart(new THREE.BoxGeometry(0.046, 0.048, 0.21), bodyMat, 0, 0.036, -0.01);
+    const slide = addPart(new THREE.BoxGeometry(0.046, 0.048, 0.21), bodyMat, 0, 0.036, -0.01);
+    tagBolt(slide);
     addPart(new THREE.BoxGeometry(0.044, 0.032, 0.19), rubberMat, 0, 0.002, 0.0);
     addPart(new THREE.BoxGeometry(0.04, 0.125, 0.058), rubberMat, 0, -0.072, 0.055, 0.26);
     addPart(new THREE.BoxGeometry(0.016, 0.016, 0.018), accentMat, 0, 0.066, -0.095);
@@ -237,9 +273,19 @@ export function buildWeaponModel(weaponId: WeaponId, skinId: SkinId = 'default')
     addPart(new THREE.CylinderGeometry(0.018, 0.018, 0.56, 8), darkMetal, 0, 0.03, -0.39, Math.PI / 2);
     // Underbarrel tube magazine
     addPart(new THREE.CylinderGeometry(0.015, 0.015, 0.46, 8), darkMetal, 0, -0.006, -0.34, Math.PI / 2);
-    // Ribbed sliding pump forend
-    addPart(new THREE.BoxGeometry(0.058, 0.054, 0.2), rubberMat, 0, -0.01, -0.28);
-    addPart(new THREE.BoxGeometry(0.06, 0.056, 0.022), accentMat, 0, -0.01, -0.22);
+    // Ribbed sliding pump forend (grouped so pump body + accent band rack together)
+    const pumpGroup = new THREE.Group();
+    const pumpBody = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.054, 0.2), rubberMat);
+    pumpBody.position.set(0, -0.01, -0.28);
+    pumpBody.castShadow = true;
+    pumpBody.receiveShadow = true;
+    const pumpBand = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.056, 0.022), accentMat);
+    pumpBand.position.set(0, -0.01, -0.22);
+    pumpBand.castShadow = true;
+    pumpBand.receiveShadow = true;
+    pumpGroup.add(pumpBody, pumpBand);
+    group.add(pumpGroup);
+    tagBolt(pumpGroup);
     // Angled shotgun buttstock & grip
     addPart(new THREE.BoxGeometry(0.052, 0.095, 0.26), bodyMat, 0, -0.045, 0.27, -0.24);
     addPart(new THREE.BoxGeometry(0.054, 0.105, 0.03), rubberMat, 0, -0.075, 0.4, -0.24);
@@ -342,10 +388,15 @@ export function buildViewModelArms(team: Team, weaponId: WeaponId): THREE.Group 
 export interface AgentModelRefs {
   group: THREE.Group;
   upperBody: THREE.Group;
+  headGroup: THREE.Group;
   headMesh: THREE.Mesh;
   torsoMesh: THREE.Mesh;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  leftKnee: THREE.Group;
+  rightKnee: THREE.Group;
+  armL: THREE.Mesh;
+  armR: THREE.Mesh;
   weaponPivot: THREE.Group;
   hitMeshes: THREE.Mesh[];
   muzzleFlash: THREE.Mesh;
@@ -395,7 +446,7 @@ export function buildAgentModel(
 
   const hitMeshes: THREE.Mesh[] = [];
 
-  // Legs (articulated around hips y = 0.86)
+  // Legs (articulated around hips y = 0.86 with knee joints at y = -0.44)
   const makeLeg = (side: -1 | 1) => {
     const legGroup = new THREE.Group();
     legGroup.position.set(side * 0.14, 0.86, 0);
@@ -409,26 +460,34 @@ export function buildAgentModel(
     legGroup.add(thigh);
     hitMeshes.push(thigh);
 
+    const kneeGroup = new THREE.Group();
+    kneeGroup.position.set(0, -0.44, 0);
+    legGroup.add(kneeGroup);
+
     const shin = tagHitMesh(
       new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.34, 0.17), vestMat),
       'limb',
       actorId
     );
-    shin.position.y = -0.6;
+    shin.position.y = -0.17;
     shin.castShadow = true;
-    legGroup.add(shin);
+    kneeGroup.add(shin);
     hitMeshes.push(shin);
 
     const boot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.24), bootMat);
-    boot.position.set(0, -0.81, -0.03);
+    boot.position.set(0, -0.37, -0.03);
     boot.castShadow = true;
-    legGroup.add(boot);
+    kneeGroup.add(boot);
 
-    return legGroup;
+    return { legGroup, kneeGroup };
   };
 
-  const leftLeg = makeLeg(-1);
-  const rightLeg = makeLeg(1);
+  const leftLegData = makeLeg(-1);
+  const rightLegData = makeLeg(1);
+  const leftLeg = leftLegData.legGroup;
+  const rightLeg = rightLegData.legGroup;
+  const leftKnee = leftLegData.kneeGroup;
+  const rightKnee = rightLegData.kneeGroup;
   group.add(leftLeg, rightLeg);
 
   // Articulated upper body pivot at hip height (y = 0.88) so lean/twist/bob/crouch move seamlessly
@@ -483,35 +542,39 @@ export function buildAgentModel(
   c4BackMesh.visible = false;
   upperBody.add(c4BackMesh);
 
-  // Head + Helmet / Balaclava (distinct CT visor vs T scarf/glasses)
+  // Head group pivoted at neck (y = 0.70) so head looks/tilts naturally on death & aiming
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.7, 0);
+  upperBody.add(headGroup);
+
   const headMesh = tagHitMesh(
     new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), isCT ? helmetMat : skinMat),
     'head',
     actorId
   );
-  headMesh.position.y = 0.84;
+  headMesh.position.y = 0.14;
   headMesh.castShadow = true;
-  upperBody.add(headMesh);
+  headGroup.add(headMesh);
   hitMeshes.push(headMesh);
 
   if (isCT) {
     const helmetDome = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.32), helmetMat);
-    helmetDome.position.y = 0.93;
+    helmetDome.position.y = 0.23;
     helmetDome.castShadow = true;
-    upperBody.add(helmetDome);
+    headGroup.add(helmetDome);
     const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.06), makeMat(0x38bdf8, 0.12, 0.85));
-    visor.position.set(0, 0.85, -0.14);
-    upperBody.add(visor);
+    visor.position.set(0, 0.15, -0.14);
+    headGroup.add(visor);
   } else {
     const balaclava = new THREE.Mesh(new THREE.BoxGeometry(0.295, 0.14, 0.295), makeMat(0x231f1b, 0.9, 0.05));
-    balaclava.position.y = 0.78;
-    upperBody.add(balaclava);
+    balaclava.position.y = 0.08;
+    headGroup.add(balaclava);
     const band = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.3), makeMat(0xdc2626, 0.7, 0.05));
-    band.position.y = 0.94;
-    upperBody.add(band);
+    band.position.y = 0.24;
+    headGroup.add(band);
     const shades = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.065, 0.05), makeMat(0x111827, 0.15, 0.85));
-    shades.position.set(0, 0.86, -0.135);
-    upperBody.add(shades);
+    shades.position.set(0, 0.16, -0.135);
+    headGroup.add(shades);
   }
 
   // Arms holding weapon forward (-Z)
@@ -578,10 +641,15 @@ export function buildAgentModel(
   return {
     group,
     upperBody,
+    headGroup,
     headMesh,
     torsoMesh,
     leftLeg,
     rightLeg,
+    leftKnee,
+    rightKnee,
+    armL,
+    armR,
     weaponPivot,
     hitMeshes,
     muzzleFlash,

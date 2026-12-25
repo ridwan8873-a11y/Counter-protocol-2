@@ -279,6 +279,11 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
     : ch.gap;
   const timerStr = hud.bombPlanted ? `${Math.ceil(hud.bombTimer)}s` : formatClock(hud.roundTimer);
   const timerColor = hud.bombPlanted ? 'text-rose-400' : hud.phase === 'freeze' ? 'text-[#F5B700]' : 'text-white';
+  const activeDef = WEAPONS[hud.activeWeapon];
+  const isLowAmmo = activeDef.magSize > 1 && hud.ammoInMag <= Math.ceil(activeDef.magSize * 0.25);
+  const isLowHp = hud.hp <= 30;
+  const aliveCT = hud.radarActors.filter((a) => a.team === 'CT' && a.alive).length;
+  const aliveT = hud.radarActors.filter((a) => a.team === 'T' && a.alive).length;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none">
@@ -296,6 +301,16 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
           className="fixed inset-0 pointer-events-none z-10"
           style={{
             boxShadow: `inset 0 0 110px rgba(220, 38, 38, ${hud.damageFlash})`,
+          }}
+        />
+      )}
+
+      {/* Subtle Kill Confirmation Edge Vignette */}
+      {(hud.killFlash ?? 0) > 0.02 && (
+        <div
+          className="fixed inset-0 pointer-events-none z-10"
+          style={{
+            boxShadow: `inset 0 0 85px rgba(245, 183, 0, ${(hud.killFlash ?? 0) * 0.65})`,
           }}
         />
       )}
@@ -370,19 +385,70 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
                 backgroundColor: ch.color,
               }}
             />
-            {hud.hitMarker !== 'none' && (
+            {hud.hitMarker === 'body' && (
               <svg
-                width="28"
-                height="28"
-                viewBox="0 0 28 28"
+                width="26"
+                height="26"
+                viewBox="0 0 26 26"
                 className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
               >
                 <path
-                  d="M4 4L10 10M24 4L18 10M4 24L10 18M24 24L18 18"
-                  stroke={hud.hitMarker === 'head' || hud.hitMarker === 'kill' ? '#F5B700' : '#FFFFFF'}
-                  strokeWidth="2.5"
+                  d="M4 4L9.5 9.5M22 4L16.5 9.5M4 22L9.5 16.5M22 22L16.5 16.5"
+                  stroke="#FFFFFF"
+                  strokeWidth="2.2"
+                  strokeLinecap="square"
                 />
               </svg>
+            )}
+            {hud.hitMarker === 'head' && (
+              <svg
+                width="32"
+                height="32"
+                viewBox="0 0 32 32"
+                className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
+              >
+                <path
+                  d="M4 4L11 11M28 4L21 11M4 28L11 21M28 28L21 21"
+                  stroke="#F5B700"
+                  strokeWidth="2.8"
+                  strokeLinecap="square"
+                />
+                <path
+                  d="M16 1L16 5M16 27L16 31M1 16L5 16M27 16L31 16"
+                  stroke="#FDE68A"
+                  strokeWidth="1.8"
+                  strokeLinecap="square"
+                />
+              </svg>
+            )}
+            {hud.hitMarker === 'kill' && (
+              <svg
+                width="36"
+                height="36"
+                viewBox="0 0 36 36"
+                className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
+              >
+                <path
+                  d="M4 4L12.5 12.5M32 4L23.5 12.5M4 32L12.5 23.5M32 32L23.5 23.5"
+                  stroke="#EF4444"
+                  strokeWidth="3.2"
+                  strokeLinecap="square"
+                />
+                <path
+                  d="M7 7L11 11M29 7L25 11M7 29L11 25M29 29L25 25"
+                  stroke="#F5B700"
+                  strokeWidth="1.4"
+                  strokeLinecap="square"
+                />
+              </svg>
+            )}
+            {hud.reloading && (
+              <div className="absolute top-[22px] left-1/2 -translate-x-1/2 w-12 h-[3px] bg-[#0B0E14]/85 border border-white/20 overflow-hidden">
+                <div
+                  className="h-full bg-[#F5B700]"
+                  style={{ width: `${Math.min(100, Math.max(0, hud.reloadProgress * 100))}%` }}
+                />
+              </div>
             )}
           </div>
         </div>
@@ -474,22 +540,31 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
             </button>
           )}
 
-          {/* Top-Center Score & Timer Cluster */}
-          <div className="fixed top-2 left-1/2 -translate-x-1/2 flex items-center border border-white/15 bg-[#0B0E14]/88">
-            <div className="px-2.5 py-1 bg-[#1e3a5f]/70 font-display text-xl font-extrabold text-sky-300 tabular-nums leading-none">
-              {hud.scoreCT}
-            </div>
-            <div className="px-3 py-1 text-center min-w-[74px]">
-              <div className={`font-mono-tech text-sm font-bold leading-none ${timerColor}`}>
-                {timerStr}
+          {/* Top-Center Score, Alive Counts & Timer Cluster */}
+          <div className="fixed top-2 left-1/2 -translate-x-1/2 flex flex-col items-center gap-0.5">
+            <div className="flex items-center border border-white/15 bg-[#0B0E14]/88">
+              <div className="px-2.5 py-1 bg-[#1e3a5f]/70 font-display text-xl font-extrabold text-sky-300 tabular-nums leading-none">
+                {hud.scoreCT}
               </div>
-              <div className="text-[9px] font-mono-tech text-slate-400 uppercase mt-0.5 leading-none">
-                {hud.bombPlanted ? `C4 · ${hud.bombSite}` : hud.phase === 'freeze' ? 'BUY TIME' : `RD ${hud.roundNumber}`}
+              <div className="px-3 py-1 text-center min-w-[74px]">
+                <div className={`font-mono-tech text-sm font-bold leading-none ${timerColor}`}>
+                  {timerStr}
+                </div>
+                <div className="text-[9px] font-mono-tech text-slate-400 uppercase mt-0.5 leading-none">
+                  {hud.bombPlanted ? `C4 · ${hud.bombSite}` : hud.phase === 'freeze' ? 'BUY TIME' : `RD ${hud.roundNumber}`}
+                </div>
+              </div>
+              <div className="px-2.5 py-1 bg-[#5e471a]/70 font-display text-xl font-extrabold text-[#F5B700] tabular-nums leading-none">
+                {hud.scoreT}
               </div>
             </div>
-            <div className="px-2.5 py-1 bg-[#5e471a]/70 font-display text-xl font-extrabold text-[#F5B700] tabular-nums leading-none">
-              {hud.scoreT}
-            </div>
+            {hud.mode === 'competitive' && (
+              <div className="flex items-center gap-3 px-2 py-0.5 bg-[#0B0E14]/80 border border-white/10 text-[9px] font-mono-tech leading-none">
+                <span className="text-sky-300 tabular-nums">{aliveCT} ALIVE</span>
+                <span className="text-white/20">|</span>
+                <span className="text-[#F5B700] tabular-nums">{aliveT} ALIVE</span>
+              </div>
+            )}
           </div>
 
           {/* Kill Feed (Top-Right right beneath buttons, shifts lower only when DEV panel is enabled) */}
@@ -498,22 +573,29 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
               settings.showDevTools ? 'top-[86px]' : 'top-[46px]'
             }`}
           >
-            {hud.killFeed.map((kf) => (
-              <div
-                key={kf.id}
-                className="px-2 py-0.5 text-[10px] font-mono-tech bg-[#0B0E14]/85 border border-white/10 flex items-center gap-1.5"
-              >
-                <span className={kf.killerTeam === 'CT' ? 'text-sky-300' : 'text-[#F5B700]'}>
-                  {kf.killerName}
-                </span>
-                <span className="text-slate-400 text-[9px]">
-                  [{WEAPONS[kf.weaponId].shortName}{kf.wallbang ? ' WB' : ''}{kf.headshot ? ' HS' : ''}]
-                </span>
-                <span className={kf.victimTeam === 'CT' ? 'text-sky-300' : 'text-[#F5B700]'}>
-                  {kf.victimName}
-                </span>
-              </div>
-            ))}
+            {hud.killFeed.map((kf) => {
+              const isOwnKill = kf.killerName === 'YOU';
+              return (
+                <div
+                  key={kf.id}
+                  className={`px-2 py-0.5 text-[10px] font-mono-tech border flex items-center gap-1.5 ${
+                    isOwnKill
+                      ? 'bg-[#1a1509]/92 border-[#F5B700]/75'
+                      : 'bg-[#0B0E14]/85 border-white/10'
+                  }`}
+                >
+                  <span className={kf.killerTeam === 'CT' ? 'text-sky-300' : 'text-[#F5B700]'}>
+                    {kf.killerName}
+                  </span>
+                  <span className={`text-[9px] ${kf.headshot ? 'text-[#F5B700]' : 'text-slate-400'}`}>
+                    [{WEAPONS[kf.weaponId].shortName}{kf.wallbang ? ' WB' : ''}{kf.headshot ? ' HS' : ''}]
+                  </span>
+                  <span className={kf.victimTeam === 'CT' ? 'text-sky-300' : 'text-[#F5B700]'}>
+                    {kf.victimName}
+                  </span>
+                </div>
+              );
+            })}
           </div>
 
           {/* Contextual Plant / Defuse prompt (desktop non-touch hint or live progress bar) */}
@@ -608,9 +690,11 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
           )}
 
           {/* Bottom-Left: Compact Health, Armor & Money */}
-          <div className="fixed bottom-2 left-2 flex items-center gap-2 px-2.5 py-1.5 bg-[#0B0E14]/88 border border-white/15 h-[38px]">
+          <div className={`fixed bottom-2 left-2 flex items-center gap-2 px-2.5 py-1.5 bg-[#0B0E14]/88 border h-[38px] ${
+            isLowHp ? 'border-rose-500/75' : 'border-white/15'
+          }`}>
             <div className="flex items-baseline gap-0.5">
-              <span className={`font-display text-2xl font-extrabold tabular-nums leading-none ${hud.hp <= 25 ? 'text-rose-400' : 'text-white'}`}>
+              <span className={`font-display text-2xl font-extrabold tabular-nums leading-none ${isLowHp ? 'text-rose-400' : 'text-white'}`}>
                 {hud.hp}
               </span>
               <span className="text-[9px] font-mono-tech text-slate-400">HP</span>
@@ -628,21 +712,31 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
             </span>
           </div>
 
-          {/* Bottom-Right: Compact Weapon Name & Ammo */}
-          <div className="fixed bottom-2 right-2 flex items-center gap-2 px-2.5 py-1.5 bg-[#0B0E14]/88 border border-white/15 h-[38px]">
+          {/* Bottom-Right: Compact Weapon Name, Reload Progress & Ammo */}
+          <div className={`fixed bottom-2 right-2 flex items-center gap-2 px-2.5 py-1.5 bg-[#0B0E14]/88 border h-[38px] overflow-hidden ${
+            hud.reloading ? 'border-[#F5B700]/75' : isLowAmmo ? 'border-amber-400/70' : 'border-white/15'
+          }`}>
+            {hud.reloading && (
+              <div
+                className="absolute left-0 bottom-0 h-[2px] bg-[#F5B700]"
+                style={{ width: `${Math.min(100, Math.max(0, hud.reloadProgress * 100))}%` }}
+              />
+            )}
             <div className="text-right">
               <div className="font-display text-xs font-bold text-[#F5B700] uppercase leading-none">
-                {WEAPONS[hud.activeWeapon].shortName}
+                {activeDef.shortName}
               </div>
-              <div className="text-[9px] font-mono-tech text-slate-400 leading-none mt-0.5">
+              <div className={`text-[9px] font-mono-tech leading-none mt-0.5 ${hud.reloading ? 'text-[#F5B700]' : 'text-slate-400'}`}>
                 {hud.reloading
-                  ? 'RELOAD'
-                  : `${WEAPONS[hud.activeWeapon].automatic ? 'AUTO' : 'SEMI'}${hud.crouching ? ' · C' : ''}`}
+                  ? `RLD ${Math.round(hud.reloadProgress * 100)}%`
+                  : `${activeDef.automatic ? 'AUTO' : 'SEMI'}${hud.crouching ? ' · C' : ''}`}
               </div>
             </div>
-            {WEAPONS[hud.activeWeapon].magSize > 1 && (
+            {activeDef.magSize > 1 && (
               <div className="flex items-baseline gap-0.5 border-l border-white/15 pl-2">
-                <span className="font-display text-2xl font-extrabold text-white tabular-nums leading-none">
+                <span className={`font-display text-2xl font-extrabold tabular-nums leading-none ${
+                  hud.ammoInMag === 0 ? 'text-rose-400' : isLowAmmo ? 'text-amber-400' : 'text-white'
+                }`}>
                   {hud.ammoInMag}
                 </span>
                 <span className="font-mono-tech text-xs text-slate-400">
