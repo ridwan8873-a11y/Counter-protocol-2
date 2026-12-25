@@ -41,8 +41,132 @@ if (fs.existsSync(manifestPath)) {
     );
   }
 
+  // Ensure singleTask launchMode so deep-link OAuth return resumes existing activity
+  if (!manifest.includes('android:launchMode=')) {
+    manifest = manifest.replace(
+      /(<activity\b[^>]*android:name="\.MainActivity")/,
+      '$1\n            android:launchMode="singleTask"'
+    );
+  }
+
+  // Register custom scheme deep link for Android APK OAuth return (com.rafkastudios.counterprotocol2://auth)
+  if (!manifest.includes('android:scheme="com.rafkastudios.counterprotocol2"')) {
+    const deepLinkFilter = `
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.rafkastudios.counterprotocol2" android:host="auth" />
+            </intent-filter>`;
+    manifest = manifest.replace(
+      /(<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?)(<\/activity>)/,
+      `$1${deepLinkFilter}\n        $2`
+    );
+  }
+
   fs.writeFileSync(manifestPath, manifest, 'utf8');
-  console.log('Updated AndroidManifest.xml (INTERNET, ACCESS_NETWORK_STATE, sensorLandscape, hardwareAccelerated)');
+  console.log('Updated AndroidManifest.xml (INTERNET, ACCESS_NETWORK_STATE, sensorLandscape, hardwareAccelerated, deep-link auth)');
+}
+
+// Configure MainActivity.java with external browser launcher & deep-link auth bridge
+const mainActivityPath = path.resolve(
+  'android/app/src/main/java/com/rafkastudios/counterprotocol2/MainActivity.java'
+);
+if (fs.existsSync(path.dirname(mainActivityPath))) {
+  const javaCode = `package com.rafkastudios.counterprotocol2;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.webkit.JavascriptInterface;
+import com.getcapacitor.BridgeActivity;
+import org.json.JSONObject;
+
+public class MainActivity extends BridgeActivity {
+    private String pendingAuthUrl = null;
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().addJavascriptInterface(new Cp2AndroidBridge(), "Cp2AndroidBridge");
+        }
+        handleIncomingIntent(getIntent());
+    }
+
+    @Override
+    public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (pendingAuthUrl != null) {
+            deliverAuthUrl(pendingAuthUrl);
+        }
+    }
+
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null) return;
+        Uri data = intent.getData();
+        if (
+            data != null &&
+            "com.rafkastudios.counterprotocol2".equals(data.getScheme()) &&
+            "auth".equals(data.getHost())
+        ) {
+            pendingAuthUrl = data.toString();
+            deliverAuthUrl(pendingAuthUrl);
+        }
+    }
+
+    private void deliverAuthUrl(final String url) {
+        if (url == null || this.bridge == null) return;
+        final String escaped = JSONObject.quote(url);
+        runOnUiThread(() -> {
+            if (this.bridge != null) {
+                this.bridge.eval(
+                    "(function(){ if (typeof window.__cp2DeliverAuthUrl === 'function') { window.__cp2DeliverAuthUrl(" +
+                    escaped +
+                    "); return 'handled'; } return 'pending'; })()",
+                    value -> {
+                        if (value != null && value.contains("handled")) {
+                            pendingAuthUrl = null;
+                        }
+                    }
+                );
+            }
+        });
+    }
+
+    public class Cp2AndroidBridge {
+        @JavascriptInterface
+        public void openExternalUrl(String url) {
+            if (url == null) return;
+            Uri parsed = Uri.parse(url);
+            String scheme = parsed.getScheme();
+            if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+                return;
+            }
+            runOnUiThread(() -> {
+                Intent browserIntent = new Intent(Intent.ACTION_VIEW, parsed);
+                startActivity(browserIntent);
+            });
+        }
+
+        @JavascriptInterface
+        public String consumePendingAuthUrl() {
+            String out = pendingAuthUrl;
+            pendingAuthUrl = null;
+            return out;
+        }
+    }
+}
+`;
+  fs.writeFileSync(mainActivityPath, javaCode, 'utf8');
+  console.log('Configured MainActivity.java with Cp2AndroidBridge & deep-link OAuth receiver');
 }
 
 // Configure Android Release APK signing from CI environment variables when present

@@ -192,6 +192,145 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // HTTPS OAuth bridge for Android Capacitor APK (avoids WebView disallowed_useragent & invalid localhost redirect)
+  app.get('/apk-auth', (_req: Request, res: Response) => {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    let publicFirebaseCfg: Record<string, string> = {};
+    try {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Record<string, string>;
+      publicFirebaseCfg = {
+        apiKey: String(parsed.apiKey ?? ''),
+        authDomain: String(parsed.authDomain ?? ''),
+        projectId: String(parsed.projectId ?? ''),
+        appId: String(parsed.appId ?? ''),
+      };
+    } catch {
+      res.status(500).send('Konfigurasi Firebase tidak ditemukan di server.');
+      return;
+    }
+
+    const safeCfgJson = JSON.stringify(publicFirebaseCfg).replace(/</g, '\\u003c');
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('html').send(`<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Login Google — Counter Protocol 2 APK</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0B0E14; color: #F1F5F9; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 20px; }
+    .card { max-width: 440px; width: 100%; background: #121722; border: 1px solid rgba(245,183,0,0.45); padding: 24px; box-sizing: border-box; }
+    h1 { margin: 0 0 8px; font-size: 20px; color: #F5B700; text-transform: uppercase; letter-spacing: 0.04em; }
+    p { margin: 0 0 16px; font-size: 13px; color: #CBD5E1; line-height: 1.5; }
+    button, a.btn { display: inline-block; width: 100%; box-sizing: border-box; text-align: center; text-decoration: none; border: 0; padding: 13px 16px; background: #F5B700; color: #0B0E14; font-weight: 800; font-size: 15px; text-transform: uppercase; cursor: pointer; }
+    button:disabled { opacity: 0.6; }
+    .status { margin-top: 14px; font-size: 12px; color: #94A3B8; word-break: break-word; }
+    .error { color: #FDA4AF; background: rgba(136,19,55,0.35); border: 1px solid rgba(244,63,94,0.5); padding: 10px; margin-top: 12px; font-size: 12px; display: none; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Counter Protocol 2</h1>
+    <p>Login akun Google melalui browser untuk masuk ke Multiplayer APK Android Anda.</p>
+    <button id="loginBtn" type="button">Masuk dengan Google</button>
+    <a id="returnBtn" class="btn hidden" href="#">Kembali ke Game</a>
+    <div id="status" class="status">Siap login.</div>
+    <div id="errBox" class="error"></div>
+  </div>
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signInWithRedirect,
+      getRedirectResult
+    } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+
+    const cfg = ${safeCfgJson};
+    const app = initializeApp(cfg);
+    const auth = getAuth(app);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+
+    const params = new URLSearchParams(window.location.search);
+    const nonceParam = params.get('nonce') || '';
+    if (nonceParam) {
+      try { sessionStorage.setItem('cp2_apk_nonce', nonceParam); } catch {}
+    }
+    const getNonce = () => {
+      try { return nonceParam || sessionStorage.getItem('cp2_apk_nonce') || ''; } catch { return nonceParam; }
+    };
+
+    const loginBtn = document.getElementById('loginBtn');
+    const returnBtn = document.getElementById('returnBtn');
+    const statusEl = document.getElementById('status');
+    const errBox = document.getElementById('errBox');
+
+    function showError(msg) {
+      errBox.style.display = 'block';
+      errBox.textContent = msg;
+      statusEl.textContent = 'Login belum selesai.';
+      loginBtn.disabled = false;
+    }
+
+    function redirectBackToApk(result) {
+      const cred = GoogleAuthProvider.credentialFromResult(result);
+      const idToken = cred && cred.idToken ? cred.idToken : '';
+      const accessToken = cred && cred.accessToken ? cred.accessToken : '';
+      if (!idToken && !accessToken) {
+        showError('Token Google tidak diterima dari Firebase. Coba login ulang.');
+        return;
+      }
+      const hash = new URLSearchParams({
+        id_token: idToken,
+        access_token: accessToken,
+        nonce: getNonce()
+      }).toString();
+      const deepLink = 'com.rafkastudios.counterprotocol2://auth#' + hash;
+      statusEl.textContent = 'Berhasil! Mengembalikan ke aplikasi Counter Protocol 2...';
+      returnBtn.href = deepLink;
+      returnBtn.classList.remove('hidden');
+      window.location.replace(deepLink);
+    }
+
+    getRedirectResult(auth)
+      .then((res) => {
+        if (res && res.user) redirectBackToApk(res);
+      })
+      .catch((err) => {
+        showError(err && err.message ? err.message : 'Gagal memproses redirect Google.');
+      });
+
+    loginBtn.addEventListener('click', async () => {
+      errBox.style.display = 'none';
+      loginBtn.disabled = true;
+      statusEl.textContent = 'Membuka halaman login Google...';
+      try {
+        const res = await signInWithPopup(auth, provider);
+        redirectBackToApk(res);
+      } catch (err) {
+        const code = err && err.code ? err.code : '';
+        if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+          statusEl.textContent = 'Mengalihkan ke login Google...';
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        if (code === 'auth/unauthorized-domain') {
+          showError(
+            'Domain "' + window.location.hostname + '" belum ditambahkan ke Firebase Console -> Authentication -> Settings -> Authorized domains (project: ' + cfg.projectId + ').'
+          );
+          return;
+        }
+        showError(err && err.message ? err.message : 'Gagal login Google.');
+      }
+    });
+  </script>
+</body>
+</html>`);
+  });
+
   if (!IS_PROD) {
     const { createServer } = await import('vite');
     const vite = await createServer({

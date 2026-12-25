@@ -22,7 +22,9 @@ import { buildDynamicIceConfig } from '../game/net/iceConfig';
 import {
   fetchTurnixIceCredentials,
   getTurnixClientSnapshot,
+  isCapacitorNativeRuntime,
   probeTurnBackendHealth,
+  resolveBackendBaseUrl,
   type TurnixClientSnapshot,
   type TurnixHealthStatus,
 } from '../game/net/turnClient';
@@ -37,8 +39,10 @@ import type {
 } from '../game/net/netTypes';
 import {
   addFriendByCodeOrUid,
+  checkPendingApkAuth,
   closeRoomAsHost,
   createMultiplayerRoom,
+  handleApkAuthCallbackUrl,
   joinRoomByCode,
   joinRoomById,
   kickMemberAsHost,
@@ -143,6 +147,33 @@ export const MultiplayerPanel: React.FC<MultiplayerPanelProps> = ({
   const [turnixHealth, setTurnixHealth] = useState<TurnixHealthStatus | null>(null);
   const [turnixSnap, setTurnixSnap] = useState<TurnixClientSnapshot>(() => getTurnixClientSnapshot());
   const [testingTurnix, setTestingTurnix] = useState(false);
+
+  // APK deep-link OAuth return listener (com.rafkastudios.counterprotocol2://auth#id_token=...)
+  useEffect(() => {
+    const win = window as Window & { __cp2DeliverAuthUrl?: (url: string) => void };
+    win.__cp2DeliverAuthUrl = (url: string) => {
+      setBusy(true);
+      setErrorMsg(null);
+      void handleApkAuthCallbackUrl(url)
+        .then((u) => {
+          if (u) setStatusMsg('Berhasil masuk dengan akun Google di APK.');
+        })
+        .catch((err) => {
+          setErrorMsg(err instanceof Error ? err.message : 'Gagal memproses login Google dari browser.');
+        })
+        .finally(() => {
+          setBusy(false);
+        });
+    };
+
+    void checkPendingApkAuth().catch((err) => {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memproses login Google APK.');
+    });
+
+    return () => {
+      delete win.__cp2DeliverAuthUrl;
+    };
+  }, []);
 
   // Auth subscription & profile sync
   useEffect(() => {
@@ -290,13 +321,23 @@ export const MultiplayerPanel: React.FC<MultiplayerPanelProps> = ({
 
   const iceSummary = useMemo(() => buildDynamicIceConfig({ settings }), [settings]);
 
+  const isApkRuntime = useMemo(() => isCapacitorNativeRuntime(), []);
+  const resolvedBackend = useMemo(
+    () => resolveBackendBaseUrl(settings.backendUrl),
+    [settings.backendUrl]
+  );
+
   const handleSignIn = async () => {
     soundManager.play('ui_click');
     setBusy(true);
     setErrorMsg(null);
     try {
-      await signInMultiplayerWithGoogle();
-      setStatusMsg('Berhasil masuk dengan akun Google.');
+      const signedInUser = await signInMultiplayerWithGoogle(settings.backendUrl);
+      if (signedInUser) {
+        setStatusMsg('Berhasil masuk dengan akun Google.');
+      } else if (isApkRuntime) {
+        setStatusMsg('Browser dibuka untuk login Google. Selesaikan login lalu kembali ke Counter Protocol 2.');
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -638,6 +679,25 @@ export const MultiplayerPanel: React.FC<MultiplayerPanelProps> = ({
                   Gunakan akun Google untuk membuat Room Publik/Privat, mencari Quick Match lintas jaringan internet
                   (Wi-Fi &amp; seluler), serta bermain dengan sinkronisasi WebRTC P2P + fallback TURN Relay.
                 </p>
+                {isApkRuntime && (
+                  <div className="mt-3 p-3 bg-[#0B0E14] border border-white/15 flex flex-col gap-1.5 text-xs">
+                    <label className="flex flex-col gap-1 text-slate-300">
+                      <span className="text-[10px] font-mono-tech text-[#F5B700] uppercase">
+                        Backend Server URL HTTPS (Untuk Login Google &amp; Turnix APK)
+                      </span>
+                      <input
+                        type="url"
+                        value={settings.backendUrl}
+                        onChange={(e) => onSettingsChange({ ...settings, backendUrl: e.target.value })}
+                        placeholder={resolvedBackend.baseUrl || 'https://backend-server-anda.run.app'}
+                        className="p-2 bg-[#121722] border border-white/20 text-white font-mono-tech text-xs"
+                      />
+                    </label>
+                    <div className="text-[10px] text-slate-400">
+                      Pastikan domain server backend ini sudah ditambahkan di Firebase Console &rarr; Authentication &rarr; Authorized domains.
+                    </div>
+                  </div>
+                )}
               </div>
               <button
                 type="button"

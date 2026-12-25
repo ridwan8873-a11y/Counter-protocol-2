@@ -1,8 +1,8 @@
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
-  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -24,6 +24,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../../firebase';
+import { isCapacitorNativeRuntime, resolveBackendBaseUrl } from './turnClient';
 import type { Difficulty, MapId, PlayerProfile, Team } from '../types';
 import type {
   FriendEntry,
@@ -80,7 +81,96 @@ export function subscribeAuthUser(cb: (user: User | null) => void): Unsubscribe 
   return onAuthStateChanged(auth, cb);
 }
 
-export async function signInMultiplayerWithGoogle(): Promise<User | null> {
+const APK_AUTH_NONCE_KEY = 'cp2_apk_auth_nonce';
+
+interface Cp2AndroidBridgeWindow extends Window {
+  Cp2AndroidBridge?: {
+    openExternalUrl?: (url: string) => void;
+    consumePendingAuthUrl?: () => string | null;
+  };
+  __cp2DeliverAuthUrl?: (url: string) => void;
+}
+
+function generateAuthNonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function handleApkAuthCallbackUrl(rawUrl: string): Promise<User | null> {
+  if (!rawUrl || !rawUrl.startsWith('com.rafkastudios.counterprotocol2://auth')) {
+    return null;
+  }
+  const hashIdx = rawUrl.indexOf('#');
+  const queryIdx = rawUrl.indexOf('?');
+  const paramStr =
+    hashIdx >= 0
+      ? rawUrl.slice(hashIdx + 1)
+      : queryIdx >= 0
+        ? rawUrl.slice(queryIdx + 1)
+        : '';
+  const params = new URLSearchParams(paramStr);
+  const idToken = params.get('id_token') ?? '';
+  const accessToken = params.get('access_token') ?? '';
+  const nonce = params.get('nonce') ?? '';
+
+  try {
+    const expectedNonce = sessionStorage.getItem(APK_AUTH_NONCE_KEY) ?? '';
+    if (expectedNonce && nonce && expectedNonce !== nonce) {
+      throw new Error('Verifikasi sesi login APK tidak cocok. Silakan coba masuk lagi.');
+    }
+    sessionStorage.removeItem(APK_AUTH_NONCE_KEY);
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Verifikasi sesi')) {
+      throw err;
+    }
+  }
+
+  if (!idToken && !accessToken) {
+    throw new Error('Token Google tidak ditemukan pada tautan kembali APK.');
+  }
+
+  const credential = GoogleAuthProvider.credential(idToken || null, accessToken || undefined);
+  const result = await signInWithCredential(auth, credential);
+  return result.user;
+}
+
+export async function checkPendingApkAuth(): Promise<User | null> {
+  if (typeof window === 'undefined') return null;
+  const win = window as Cp2AndroidBridgeWindow;
+  const pending = win.Cp2AndroidBridge?.consumePendingAuthUrl?.();
+  if (pending) {
+    return handleApkAuthCallbackUrl(pending);
+  }
+  return null;
+}
+
+export async function signInMultiplayerWithGoogle(backendUrlSetting?: string): Promise<User | null> {
+  if (isCapacitorNativeRuntime()) {
+    const resolved = resolveBackendBaseUrl(backendUrlSetting);
+    if (!resolved.baseUrl) {
+      throw new Error(
+        'Login Google di APK memerlukan Backend API URL (HTTPS) yang terhubung ke server game (atur VITE_BACKEND_URL saat build APK atau isi di kolom Backend Server URL di bawah).'
+      );
+    }
+
+    const nonce = generateAuthNonce();
+    try {
+      sessionStorage.setItem(APK_AUTH_NONCE_KEY, nonce);
+    } catch {
+      // Ignore storage failures
+    }
+
+    const authBridgeUrl = `${resolved.baseUrl}/apk-auth?nonce=${encodeURIComponent(nonce)}`;
+    const win = window as Cp2AndroidBridgeWindow;
+    if (win.Cp2AndroidBridge?.openExternalUrl) {
+      win.Cp2AndroidBridge.openExternalUrl(authBridgeUrl);
+    } else {
+      window.open(authBridgeUrl, '_blank', 'noopener,noreferrer');
+    }
+    return null;
+  }
+
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
@@ -88,12 +178,11 @@ export async function signInMultiplayerWithGoogle(): Promise<User | null> {
     return cred.user;
   } catch (err) {
     const code = (err as { code?: string })?.code ?? '';
-    if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment'
-    ) {
-      await signInWithRedirect(auth, provider);
-      return null;
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Popup login Google diblokir browser. Izinkan popup lalu klik Masuk dengan Google lagi.');
+    }
+    if (code === 'auth/operation-not-supported-in-this-environment') {
+      throw new Error('Lingkungan browser saat ini tidak mendukung popup login Google.');
     }
     throw err;
   }
