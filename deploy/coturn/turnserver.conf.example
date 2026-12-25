@@ -1,0 +1,27 @@
+# Example production coturn TURN/STUN configuration for Counter Protocol 2
+# Host this on a public VPS (Ubuntu/Debian: sudo apt install coturn)
+# Ensure firewall allows UDP/TCP 3478, TLS 5349, and UDP 49152-65535.
+
+listening-port=3478
+tls-listening-port=5349
+fingerprint
+lt-cred-mech
+
+# Replace with your TURN server domain and static username/credential (or configure dynamic REST secret)
+realm=turn.example.com
+user=cp2relay:CHANGE_ME_STRONG_CREDENTIAL
+
+# TLS certificates (e.g., Let's Encrypt) for TURNS over port 5349 on restricted cellular networks
+cert=/etc/letsencrypt/live/turn.example.com/fullchain.pem
+pkey=/etc/letsencrypt/live/turn.example.com/privkey.pem
+
+# Relay port range & security hardening
+min-port=49152
+max-port=65535
+no-multicast-peers
+no-loopback-peers
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+simple-log

@@ -2,7 +2,29 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BOT_NAMES_CT, BOT_NAMES_T, WEAPONS } from './data';
 import { buildMap, type BuiltMap } from './maps';
-import { buildAgentModel, buildViewModelArms, buildWeaponModel, type AgentModelRefs } from './models';
+import {
+  buildAgentModel,
+  buildViewModelArms,
+  buildWeaponModel,
+  createActorBadgeSprite,
+  type AgentModelRefs,
+} from './models';
+import type {
+  ActiveMultiplayerSession,
+  MultiplayerRoom,
+  NetConnectionMode,
+  RoomMember,
+  WireActorState,
+  WireDamageEvent,
+  WireKillFeedEvent,
+  WirePacket,
+  WireRespawnEvent,
+  WireShotFxEvent,
+  WireShotPacket,
+  WireSnapshotPacket,
+} from './net/netTypes';
+import { subscribeRoomAndMembers, updateMemberStatus, updateRoomStatusAsHost } from './net/roomService';
+import { WebRtcStarMesh } from './net/webrtcMesh';
 import {
   BOMB_TIME_SEC,
   FREEZE_TIME_SEC,
@@ -18,6 +40,7 @@ import {
   computeBotLodTier,
   computeRatingDelta,
   computeSpatialAudio,
+  evaluateArenaWinner,
   findNearestWaypoint,
   findWaypointPath,
   getBombBeepInterval,
@@ -32,6 +55,7 @@ import {
   pointHitsAABB,
   resolveFloorHeight,
   sampleSprayPattern,
+  validateShotFireRate,
   type TSidedStrat,
 } from './rules';
 import { soundManager } from './SoundPackManager';
@@ -130,6 +154,41 @@ interface BotActor {
   magAmmo: number;
   reloading: boolean;
   reloadTimer: number;
+}
+
+interface RemoteHumanActor {
+  uid: string;
+  name: string;
+  isBot: boolean;
+  team: Team;
+  alive: boolean;
+  hp: number;
+  armor: number;
+  hasHelmet: boolean;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  targetYaw: number;
+  crouch: boolean;
+  crouchBlend: number;
+  weapon: WeaponId;
+  kills: number;
+  deaths: number;
+  pingMs: number;
+  connectionMode: NetConnectionMode;
+  refs: AgentModelRefs;
+  walkCycle: number;
+  muzzleTimer: number;
+  recoilKick: number;
+  hitFlashTimer: number;
+  lastShotMs: number;
+  respawnTimer: number;
+  footstepAccum: number;
 }
 
 function dampAngle(current: number, target: number, lambda: number, dt: number): number {
@@ -416,6 +475,29 @@ export class GameEngine {
   private fpsFrames = 0;
   private fpsDisplay = 60;
 
+  // Hybrid Player-Hosted Multiplayer State
+  private mpSession: ActiveMultiplayerSession | null = null;
+  private mpRoom: MultiplayerRoom | null = null;
+  private isMpHost = false;
+  private mpLocalName = 'YOU';
+  private mpTickRate: 10 | 15 | 20 | 30 = 20;
+  private netMesh: WebRtcStarMesh | null = null;
+  private mpRoomUnsub: (() => void) | null = null;
+  private mpHeartbeatId = 0;
+  private netSnapAccum = 0;
+  private netClientAccum = 0;
+  private netSeq = 1;
+  private netPingMs = 0;
+  private netPacketLossPct = 0;
+  private netConnectionMode: NetConnectionMode = 'connecting';
+  private netMemberSyncAccum = 0;
+  private hostDisconnected = false;
+  private hostDisconnectReason = '';
+  private remoteHumans = new Map<string, RemoteHumanActor>();
+  private clientBotProxies = new Map<string, RemoteHumanActor>();
+  private arenaScoreLimit = 30;
+  private arenaMatchFinished = false;
+
   constructor(
     container: HTMLElement,
     options: {
@@ -426,6 +508,7 @@ export class GameEngine {
       initialRating?: number;
       settings: GameSettings;
       equippedSkins: Record<string, SkinId>;
+      multiplayer?: ActiveMultiplayerSession;
       callbacks: MatchCallbacks;
     }
   ) {
@@ -438,6 +521,18 @@ export class GameEngine {
     this.equippedSkins = { ...options.equippedSkins };
     this.callbacks = options.callbacks;
     this.isSoftwareGl = detectSoftwareGl();
+
+    if (options.multiplayer) {
+      this.mpSession = options.multiplayer;
+      this.mpRoom = options.multiplayer.room;
+      this.isMpHost = options.multiplayer.isHost;
+      this.mpLocalName = options.multiplayer.localName || 'YOU';
+      this.mpTickRate = options.multiplayer.room.tickRate || this.settings.networkTickRate || 20;
+      const me = options.multiplayer.members.find((m) => m.uid === options.multiplayer!.localUid);
+      if (me) this.playerTeam = me.team;
+      this.netConnectionMode = this.isMpHost ? 'host' : 'connecting';
+    }
+    this.arenaScoreLimit = this.mode === 'tdm' ? 30 : this.mode === 'ffa' ? 25 : 20;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl && this.settings.graphics === 'med',
@@ -542,7 +637,7 @@ export class GameEngine {
     this.resetAmmoForWeapon('m4a1s');
     this.resetAmmoForWeapon('awp');
 
-    if (this.mode === 'practice' || this.mode === 'deathmatch') {
+    if (this.mode === 'practice' || this.mode === 'deathmatch' || this.mode === 'tdm' || this.mode === 'ffa') {
       this.playerMoney = 16000;
       this.primaryWeapon = 'ak47';
       this.secondaryWeapon = 'deagle';
@@ -558,6 +653,9 @@ export class GameEngine {
     }
 
     this.spawnBots();
+    if (this.mpSession) {
+      this.initMultiplayerNetworking();
+    }
     this.startRound(true);
 
     // Event bindings
@@ -756,6 +854,10 @@ export class GameEngine {
     const dprCap = this.settings.graphics === 'low' ? 1.0 : 1.5;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
     soundManager.setVolume(s.volume);
+    this.netMesh?.updateSettings(s);
+    if (s.networkTickRate) {
+      this.mpTickRate = s.networkTickRate;
+    }
   }
 
   public setJoystick(x: number, y: number): void {
@@ -812,8 +914,14 @@ export class GameEngine {
     _euler.set(this.playerPitch, this.playerYaw, 0, 'YXZ');
     const look = new THREE.Vector3(0, 0, -1).applyEuler(_euler).normalize();
     let best: { angle: number; dirX: number; dirZ: number } | null = null;
-    for (const b of this.bots) {
-      if (!b.alive || b.team === this.playerTeam) continue;
+    const candidates: { x: number; y: number; z: number; team: Team; alive: boolean }[] = [
+      ...this.bots,
+      ...Array.from(this.remoteHumans.values()),
+      ...Array.from(this.clientBotProxies.values()),
+    ];
+    for (const b of candidates) {
+      if (!b.alive) continue;
+      if (this.mode !== 'ffa' && b.team === this.playerTeam) continue;
       const toBot = new THREE.Vector3(b.x - this.playerPos.x, b.y + 1.38 - (this.playerPos.y + 1.62), b.z - this.playerPos.z);
       const dist = toBot.length();
       if (dist > 45 || dist < 1.2) continue;
@@ -1166,11 +1274,21 @@ export class GameEngine {
     }
     this.bots = [];
 
+    // Online multiplayer clients render host-authoritative bot proxies from WebRTC snapshots
+    if (this.mpSession && !this.isMpHost) {
+      return;
+    }
+
     const laneCycle: ('A' | 'Mid' | 'B')[] = ['A', 'Mid', 'B', 'A', 'B'];
-    const makeBot = (team: Team, idx: number, name: string): BotActor => {
+    const isMp = Boolean(this.mpSession);
+    const makeBot = (team: Team, idx: number, rawName: string): BotActor => {
       const id = `${team.toLowerCase()}_${idx}`;
-      const wId: WeaponId = team === 'CT' ? (idx === 1 ? 'awp' : 'm4a1s') : idx === 1 ? 'ak47' : 'ak47';
+      const name = isMp ? `[BOT] ${rawName}` : rawName;
+      const wId: WeaponId = team === 'CT' ? (idx === 1 ? 'awp' : 'm4a1s') : 'ak47';
       const refs = buildAgentModel(team, id, wId);
+      if (isMp) {
+        refs.group.add(createActorBadgeSprite(name, true, team, this.mode === 'ffa'));
+      }
       this.scene.add(refs.group);
       return {
         id,
@@ -1237,14 +1355,38 @@ export class GameEngine {
     };
 
     if (this.mode === 'practice') {
-      // Practice range spawns 5 enemy target bots spread along Mid/A/B
       for (let i = 0; i < 5; i++) {
         this.bots.push(makeBot('T', i, BOT_NAMES_T[i]));
       }
       return;
     }
 
-    // 4 teammate bots + 5 enemy bots (true 5v5!)
+    if (this.mpSession && this.mpRoom) {
+      // Host spawns bots to fill empty slots according to room config
+      const members = this.mpSession.members;
+      const maxTotal = Math.max(2, Math.min(10, this.mpRoom.maxPlayers));
+      const freeSlots = Math.max(0, maxTotal - members.length);
+      const targetBots = Math.min(this.mpRoom.botCount, freeSlots);
+      let ctCount = members.filter((m) => m.team === 'CT').length;
+      let tCount = members.filter((m) => m.team === 'T').length;
+      let ctIdx = 0;
+      let tIdx = 0;
+      for (let i = 0; i < targetBots; i++) {
+        const tm: Team = ctCount <= tCount ? 'CT' : 'T';
+        if (tm === 'CT') {
+          ctCount += 1;
+          this.bots.push(makeBot('CT', ctIdx, BOT_NAMES_CT[ctIdx % BOT_NAMES_CT.length]));
+          ctIdx += 1;
+        } else {
+          tCount += 1;
+          this.bots.push(makeBot('T', tIdx, BOT_NAMES_T[tIdx % BOT_NAMES_T.length]));
+          tIdx += 1;
+        }
+      }
+      return;
+    }
+
+    // Offline 5v5: 4 teammate bots + 5 enemy bots
     for (let i = 0; i < 4; i++) {
       const names = this.playerTeam === 'CT' ? BOT_NAMES_CT : BOT_NAMES_T;
       this.bots.push(makeBot(this.playerTeam, i, names[i + 1]));
@@ -1310,10 +1452,26 @@ export class GameEngine {
       };
     } else {
       this.phase = 'live';
-      this.phaseTimer = 300;
+      this.phaseTimer = this.mode === 'practice' ? 300 : 180;
+      const modeTitle =
+        this.mode === 'tdm'
+          ? 'TEAM DEATHMATCH'
+          : this.mode === 'ffa'
+            ? 'FREE FOR ALL'
+            : this.mode === 'deathmatch'
+              ? 'DEATHMATCH'
+              : 'PRACTICE RANGE';
+      const modeSub =
+        this.mode === 'tdm'
+          ? `FIRST TEAM TO ${this.arenaScoreLimit} KILLS`
+          : this.mode === 'ffa'
+            ? `EVERYONE VS EVERYONE · ${this.arenaScoreLimit} KILLS`
+            : this.mode === 'deathmatch'
+              ? 'INSTANT RESPAWN'
+              : 'TARGETS ACTIVE';
       this.roundBanner = {
-        title: this.mode === 'deathmatch' ? 'DEATHMATCH' : 'PRACTICE RANGE',
-        subtitle: this.mode === 'deathmatch' ? 'INSTANT RESPAWN' : 'TARGETS ACTIVE',
+        title: modeTitle,
+        subtitle: modeSub,
         color: '#F5B700',
       };
     }
@@ -1703,7 +1861,42 @@ export class GameEngine {
       const jitterY = (Math.random() - 0.5) * cone * 2 + (this.sprayIndex > 1 && p === 0 ? spray.pitch * 0.25 : 0);
       _euler.set(this.playerPitch + jitterY, this.playerYaw + jitterX, 0, 'YXZ');
       _rayDir.set(0, 0, -1).applyEuler(_euler).normalize();
-      this.resolveShot(_rayOrigin, _rayDir, def, 'player', this.playerTeam);
+      if (this.mpSession && !this.isMpHost) {
+        // Client predicts tracer/impact visuals locally & sends shot vector to Host for authoritative damage
+        this.resolveShot(_rayOrigin, _rayDir, def, 'player', this.playerTeam, true);
+        this.netMesh?.sendToHost(
+          {
+            t: 'shot',
+            seq: this.netSeq++,
+            weapon: wId,
+            ox: Number(_rayOrigin.x.toFixed(3)),
+            oy: Number(_rayOrigin.y.toFixed(3)),
+            oz: Number(_rayOrigin.z.toFixed(3)),
+            dx: Number(_rayDir.x.toFixed(4)),
+            dy: Number(_rayDir.y.toFixed(4)),
+            dz: Number(_rayDir.z.toFixed(4)),
+          },
+          true
+        );
+      } else {
+        const endPt = this.resolveShot(_rayOrigin, _rayDir, def, 'player', this.playerTeam, false);
+        if (this.mpSession && this.isMpHost && endPt) {
+          this.netMesh?.broadcastFromHost(
+            {
+              t: 'shotfx',
+              shooterId: this.mpSession.localUid,
+              weapon: wId,
+              ox: Number(_rayOrigin.x.toFixed(2)),
+              oy: Number(_rayOrigin.y.toFixed(2)),
+              oz: Number(_rayOrigin.z.toFixed(2)),
+              ex: Number(endPt.x.toFixed(2)),
+              ey: Number(endPt.y.toFixed(2)),
+              ez: Number(endPt.z.toFixed(2)),
+            },
+            false
+          );
+        }
+      }
     }
 
     this.spawnShellCasing();
@@ -1771,12 +1964,28 @@ export class GameEngine {
     }
   }
 
-  private collectEnemyHitMeshes(attackerTeam: Team): THREE.Mesh[] {
+  private isHostilePair(teamA: Team, idA: string, teamB: Team, idB: string): boolean {
+    if (idA === idB) return false;
+    if (this.mode === 'ffa') return true;
+    return teamA !== teamB;
+  }
+
+  private collectEnemyHitMeshes(attackerTeam: Team, attackerId = 'player'): THREE.Mesh[] {
     const arr: THREE.Mesh[] = [];
     for (const b of this.bots) {
-      if (!b.alive || b.team === attackerTeam) continue;
+      if (!b.alive || !this.isHostilePair(attackerTeam, attackerId, b.team, b.id)) continue;
       b.refs.group.updateMatrixWorld(true);
       arr.push(...b.refs.hitMeshes);
+    }
+    for (const rh of this.remoteHumans.values()) {
+      if (!rh.alive || !this.isHostilePair(attackerTeam, attackerId, rh.team, rh.uid)) continue;
+      rh.refs.group.updateMatrixWorld(true);
+      arr.push(...rh.refs.hitMeshes);
+    }
+    for (const cp of this.clientBotProxies.values()) {
+      if (!cp.alive || !this.isHostilePair(attackerTeam, attackerId, cp.team, cp.uid)) continue;
+      cp.refs.group.updateMatrixWorld(true);
+      arr.push(...cp.refs.hitMeshes);
     }
     return arr;
   }
@@ -1786,13 +1995,14 @@ export class GameEngine {
     dir: THREE.Vector3,
     weapon: (typeof WEAPONS)[WeaponId],
     attackerId: string,
-    attackerTeam: Team
-  ): void {
+    attackerTeam: Team,
+    visualOnly = false
+  ): THREE.Vector3 {
     this.raycaster.set(origin, dir);
     this.raycaster.near = 0.15;
     this.raycaster.far = weapon.range;
 
-    const enemyMeshes = this.collectEnemyHitMeshes(attackerTeam);
+    const enemyMeshes = this.collectEnemyHitMeshes(attackerTeam, attackerId);
     const allTargets: THREE.Object3D[] = [...this.map.bulletMeshes, ...enemyMeshes];
     const hits = this.raycaster.intersectObjects(allTargets, false);
 
@@ -1803,28 +2013,58 @@ export class GameEngine {
     for (const hit of hits) {
       const obj = hit.object;
       if (obj.userData.actorId) {
-        const bot = this.bots.find((b) => b.id === obj.userData.actorId);
+        const actorId = String(obj.userData.actorId);
+        const bot = this.bots.find((b) => b.id === actorId);
+        const rh = this.remoteHumans.get(actorId) ?? this.clientBotProxies.get(actorId);
         if (bot && bot.alive) {
           const hitZone = (obj.userData.hitZone as HitZone) ?? 'chest';
-          const dmg = calculateWeaponDamage({
-            weapon,
-            hitZone,
-            targetArmor: bot.armor,
-            targetHasHelmet: bot.hasHelmet,
-            distance: hit.distance,
-            wallbang,
-          });
           tracerEnd = hit.point.clone();
-          this.damageBot(
-            bot,
-            dmg.hpDamage,
-            dmg.armorDamage,
-            weapon.id,
-            hitZone === 'head',
-            wallbang,
-            hitZone,
-            attackerId
-          );
+          if (!visualOnly) {
+            const dmg = calculateWeaponDamage({
+              weapon,
+              hitZone,
+              targetArmor: bot.armor,
+              targetHasHelmet: bot.hasHelmet,
+              distance: hit.distance,
+              wallbang,
+            });
+            this.damageBot(
+              bot,
+              dmg.hpDamage,
+              dmg.armorDamage,
+              weapon.id,
+              hitZone === 'head',
+              wallbang,
+              hitZone,
+              attackerId
+            );
+          }
+          this.spawnImpactParticles(hit.point, hitZone === 'head' ? 0xf5b700 : 0xdc2626, hitZone === 'head' ? 12 : 6);
+          break;
+        }
+        if (rh && rh.alive) {
+          const hitZone = (obj.userData.hitZone as HitZone) ?? 'chest';
+          tracerEnd = hit.point.clone();
+          if (!visualOnly && (!this.mpSession || this.isMpHost)) {
+            const dmg = calculateWeaponDamage({
+              weapon,
+              hitZone,
+              targetArmor: rh.armor,
+              targetHasHelmet: rh.hasHelmet,
+              distance: hit.distance,
+              wallbang,
+            });
+            this.applyAuthoritativeDamageToRemoteHuman(
+              rh,
+              dmg.hpDamage,
+              dmg.armorDamage,
+              weapon.id,
+              hitZone === 'head',
+              wallbang,
+              attackerId,
+              attackerTeam
+            );
+          }
           this.spawnImpactParticles(hit.point, hitZone === 'head' ? 0xf5b700 : 0xdc2626, hitZone === 'head' ? 12 : 6);
           break;
         }
@@ -1848,21 +2088,25 @@ export class GameEngine {
         if (obj.userData.penetrable && passedWalls < 1 && weapon.penetration > 0.35) {
           wallbang = true;
           passedWalls += 1;
-          continue; // bullet passes through thin wood door / crate!
+          continue;
         }
         tracerEnd = hit.point.clone();
         break;
       }
     }
 
-    // Spawn bullet tracer line (bounded per graphics tier with geometry disposal)
+    this.spawnTracerLine(origin.clone().addScaledVector(dir, 0.55), tracerEnd);
+    return tracerEnd;
+  }
+
+  private spawnTracerLine(start: THREE.Vector3, end: THREE.Vector3): void {
     const { maxTracers } = getFxCaps(this.settings.graphics);
     while (this.tracers.length >= maxTracers) {
       const oldTr = this.tracers.shift()!;
       this.scene.remove(oldTr.line);
       oldTr.line.geometry.dispose();
     }
-    const geo = new THREE.BufferGeometry().setFromPoints([origin.clone().addScaledVector(dir, 0.55), tracerEnd]);
+    const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
     const line = new THREE.Line(geo, this.sharedTracerMat);
     this.scene.add(line);
     this.tracers.push({ line, life: 0.065 });
@@ -1899,16 +2143,25 @@ export class GameEngine {
       bot.alive = false;
       bot.deaths += 1;
       bot.koTimer = 0.45;
-      if (this.mode === 'deathmatch' || this.mode === 'practice') {
+      if (this.mode === 'deathmatch' || this.mode === 'practice' || this.mode === 'tdm' || this.mode === 'ffa') {
         bot.respawnTimer = 2.6;
       }
 
+      const killerHuman = this.remoteHumans.get(attackerId);
       const killerName =
-        isPlayerAttacker ? 'YOU' : this.bots.find((b) => b.id === attackerId)?.name ?? 'BOT';
+        isPlayerAttacker
+          ? this.mpSession ? this.mpLocalName : 'YOU'
+          : killerHuman
+            ? killerHuman.name
+            : this.bots.find((b) => b.id === attackerId)?.name ?? 'BOT';
       const killerTeam =
-        isPlayerAttacker ? this.playerTeam : this.bots.find((b) => b.id === attackerId)?.team ?? this.playerTeam;
+        isPlayerAttacker
+          ? this.playerTeam
+          : killerHuman
+            ? killerHuman.team
+            : this.bots.find((b) => b.id === attackerId)?.team ?? this.playerTeam;
 
-      this.pushKillFeed({
+      const kfEntry = {
         killerName,
         killerTeam,
         victimName: bot.name,
@@ -1916,7 +2169,28 @@ export class GameEngine {
         weaponId,
         headshot,
         wallbang,
-      });
+      };
+      this.pushKillFeed(kfEntry);
+      if (this.mpSession && this.isMpHost) {
+        this.netMesh?.broadcastFromHost(
+          {
+            t: 'kill',
+            killerName,
+            killerTeam,
+            victimName: bot.name,
+            victimTeam: bot.team,
+            weapon: weaponId,
+            headshot,
+            wallbang,
+          },
+          true
+        );
+      }
+
+      if (this.mode === 'tdm') {
+        if (killerTeam === 'CT') this.scoreCT += 1;
+        else this.scoreT += 1;
+      }
 
       if (isPlayerAttacker) {
         this.playerKills += 1;
@@ -1953,6 +2227,29 @@ export class GameEngine {
       } else {
         const kb = this.bots.find((b) => b.id === attackerId);
         if (kb) kb.kills += 1;
+        if (killerHuman) {
+          killerHuman.kills += 1;
+          this.netMesh?.sendToPeer(
+            killerHuman.uid,
+            {
+              t: 'dmg',
+              targetId: bot.id,
+              attackerId,
+              attackerName: killerName,
+              attackerTeam: killerTeam,
+              hpDamage,
+              armorDamage,
+              newHp: 0,
+              newArmor: 0,
+              weapon: weaponId,
+              headshot,
+              killed: true,
+              ax: bot.x,
+              az: bot.z,
+            },
+            true
+          );
+        }
         this.roundKillsMap.set(attackerId, (this.roundKillsMap.get(attackerId) ?? 0) + 1);
         if (headshot) {
           this.roundHeadshotsMap.set(attackerId, (this.roundHeadshotsMap.get(attackerId) ?? 0) + 1);
@@ -1961,6 +2258,7 @@ export class GameEngine {
           this.roundFirstBloodDone = true;
         }
       }
+      this.checkArenaMatchEnd(false);
 
       // Check 1vX clutch state when last ally falls
       if (this.mode === 'competitive' && this.playerAlive && bot.team === this.playerTeam) {
@@ -1991,7 +2289,7 @@ export class GameEngine {
     }
   }
 
-  private damagePlayer(amount: number, attacker: BotActor, headshot: boolean): void {
+  private damagePlayer(amount: number, attacker: { id: string; name: string; team: Team; weapon: WeaponId; x: number; y: number; z: number }, headshot: boolean): void {
     if (!this.playerAlive || this.noclip || this.mode === 'practice') return;
     const def = WEAPONS[attacker.weapon];
     const dmg = calculateWeaponDamage({
@@ -2020,29 +2318,53 @@ export class GameEngine {
       this.playerHP = 0;
       this.playerAlive = false;
       this.playerDeaths += 1;
-      attacker.kills += 1;
+      const attackerBot = this.bots.find((b) => b.id === attacker.id);
+      if (attackerBot) attackerBot.kills += 1;
+      const attackerHuman = this.remoteHumans.get(attacker.id);
+      if (attackerHuman) attackerHuman.kills += 1;
+      if (this.mode === 'tdm') {
+        if (attacker.team === 'CT') this.scoreCT += 1;
+        else this.scoreT += 1;
+      }
       this.roundKillsMap.set(attacker.id, (this.roundKillsMap.get(attacker.id) ?? 0) + 1);
       if (!this.roundFirstBloodDone && this.mode === 'competitive') {
         this.roundFirstBloodDone = true;
       }
       this.scopeLevel = 0;
       this.updateCameraFov();
-      if (this.mode === 'deathmatch') {
+      if (this.mode === 'deathmatch' || this.mode === 'tdm' || this.mode === 'ffa') {
         this.playerRespawnTimer = 2.5;
       } else if (this.mode === 'competitive') {
         this.deathCamTimer = 1.2;
         this.deathCamKillerPos.set(attacker.x, attacker.y + 1.45, attacker.z);
       }
+      const victimLabel = this.mpSession ? this.mpLocalName : 'YOU';
       this.pushKillFeed({
         killerName: attacker.name,
         killerTeam: attacker.team,
-        victimName: 'YOU',
+        victimName: victimLabel,
         victimTeam: this.playerTeam,
         weaponId: attacker.weapon,
         headshot,
         wallbang: false,
       });
+      if (this.mpSession && this.isMpHost) {
+        this.netMesh?.broadcastFromHost(
+          {
+            t: 'kill',
+            killerName: attacker.name,
+            killerTeam: attacker.team,
+            victimName: victimLabel,
+            victimTeam: this.playerTeam,
+            weapon: attacker.weapon,
+            headshot,
+            wallbang: false,
+          },
+          true
+        );
+      }
       this.checkRoundWinCondition();
+      this.checkArenaMatchEnd(false);
     }
   }
 
@@ -2514,12 +2836,20 @@ export class GameEngine {
 
   private updatePlayer(dt: number): void {
     if (!this.playerAlive) {
-      if (this.mode === 'deathmatch') {
+      if (this.mode === 'deathmatch' || this.mode === 'tdm' || this.mode === 'ffa') {
         this.playerRespawnTimer -= dt;
-        if (this.playerRespawnTimer <= 0) {
-          const sp = this.map.spawnsCT[Math.floor(Math.random() * this.map.spawnsCT.length)];
+        if (this.playerRespawnTimer <= 0 && (!this.mpSession || this.isMpHost)) {
+          const allSpawns = [...this.map.spawnsCT, ...this.map.spawnsT];
+          const sp =
+            this.mode === 'tdm'
+              ? (this.playerTeam === 'CT' ? this.map.spawnsCT : this.map.spawnsT)[
+                  Math.floor(Math.random() * this.map.spawnsCT.length)
+                ]
+              : allSpawns[Math.floor(Math.random() * allSpawns.length)];
           this.playerPos.set(sp.x, sp.y, sp.z);
+          this.playerYaw = sp.yaw;
           this.playerHP = 100;
+          this.playerArmor = 100;
           this.playerAlive = true;
         }
       }
@@ -2764,10 +3094,11 @@ export class GameEngine {
           bot.refs.weaponPivot.rotation.x = dp.weaponDrop;
           if (bot.koTimer <= 0) bot.refs.group.visible = false;
         }
-        if (this.mode === 'deathmatch' || this.mode === 'practice') {
+        if (this.mode === 'deathmatch' || this.mode === 'practice' || this.mode === 'tdm' || this.mode === 'ffa') {
           bot.respawnTimer -= dt;
           if (bot.respawnTimer <= 0) {
-            const sp = this.map.spawnsT[Math.floor(Math.random() * this.map.spawnsT.length)];
+            const spPool = this.mode === 'tdm' ? (bot.team === 'CT' ? this.map.spawnsCT : this.map.spawnsT) : [...this.map.spawnsCT, ...this.map.spawnsT];
+            const sp = spPool[Math.floor(Math.random() * spPool.length)];
             const rx = sp.x + (Math.random() - 0.5) * 2.4;
             const rz = sp.z + (Math.random() - 0.5) * 2.4;
             if (!this.collidesAABB(rx, sp.y, rz, 0.42, 1.7)) {
@@ -2861,8 +3192,8 @@ export class GameEngine {
       if (bot.blindTimer <= 0.15) {
         const botEye = _vecA.set(bot.x, bot.y + 1.5, bot.z);
 
-        // Check player
-        if (this.playerAlive && bot.team !== this.playerTeam && !this.noclip) {
+        // Check host player
+        if (this.playerAlive && this.isHostilePair(bot.team, bot.id, this.playerTeam, 'player') && !this.noclip) {
           const pEye = _vecB.set(this.playerPos.x, this.playerPos.y + (this.playerCrouching ? 1.05 : 1.5), this.playerPos.z);
           const d = botEye.distanceTo(pEye);
           if (d < bestDist && !this.isBlockedBySmoke(botEye, pEye) && this.hasClearWorldLOS(botEye, pEye)) {
@@ -2872,9 +3203,23 @@ export class GameEngine {
           }
         }
 
+        // Check remote online human players (host-authoritative)
+        let targetRemoteHuman: RemoteHumanActor | null = null;
+        for (const rh of this.remoteHumans.values()) {
+          if (!rh.alive || !this.isHostilePair(bot.team, bot.id, rh.team, rh.uid)) continue;
+          const rEye = _vecB.set(rh.x, rh.y + (rh.crouch ? 1.05 : 1.5), rh.z);
+          const d = botEye.distanceTo(rEye);
+          if (d < bestDist && !this.isBlockedBySmoke(botEye, rEye) && this.hasClearWorldLOS(botEye, rEye)) {
+            bestDist = d;
+            targetPos = rEye.clone();
+            targetIsPlayer = false;
+            targetRemoteHuman = rh;
+          }
+        }
+
         // Check enemy bots
         for (const other of this.bots) {
-          if (!other.alive || other.team === bot.team) continue;
+          if (!other.alive || !this.isHostilePair(bot.team, bot.id, other.team, other.id)) continue;
           const oEye = _vecB.set(other.x, other.y + 1.5, other.z);
           const d = botEye.distanceTo(oEye);
           if (d < bestDist && !this.isBlockedBySmoke(botEye, oEye) && this.hasClearWorldLOS(botEye, oEye)) {
@@ -2882,8 +3227,10 @@ export class GameEngine {
             targetPos = oEye.clone();
             targetIsPlayer = false;
             targetBot = other;
+            targetRemoteHuman = null;
           }
         }
+        (bot as unknown as { _targetRemoteHuman?: RemoteHumanActor | null })._targetRemoteHuman = targetRemoteHuman;
       }
 
       let wishX = 0;
@@ -2953,10 +3300,31 @@ export class GameEngine {
               );
             }
 
+            const targetHuman = (bot as unknown as { _targetRemoteHuman?: RemoteHumanActor | null })._targetRemoteHuman ?? null;
             if (Math.random() < accuracy) {
               const hs = Math.random() < stats.headshotChance;
               if (targetIsPlayer) {
                 this.damagePlayer(hs ? 52 : 16, bot, hs);
+              } else if (targetHuman) {
+                const bDef = WEAPONS[bot.weapon];
+                const bDmg = calculateWeaponDamage({
+                  weapon: bDef,
+                  hitZone: hs ? 'head' : 'chest',
+                  targetArmor: targetHuman.armor,
+                  targetHasHelmet: targetHuman.hasHelmet,
+                  distance: bestDist,
+                  wallbang: false,
+                });
+                this.applyAuthoritativeDamageToRemoteHuman(
+                  targetHuman,
+                  Math.min(hs ? 52 : 18, bDmg.hpDamage),
+                  bDmg.armorDamage,
+                  bot.weapon,
+                  hs,
+                  false,
+                  bot.id,
+                  bot.team
+                );
               } else if (targetBot) {
                 this.damageBot(targetBot, hs ? 75 : 24, 6, bot.weapon, hs, false, hs ? 'head' : 'chest', bot.id);
               }
@@ -3720,6 +4088,11 @@ export class GameEngine {
     const distToBomb = Math.hypot(this.playerPos.x - this.bombPos.x, this.playerPos.z - this.bombPos.z);
     const canDefuse = this.mode === 'competitive' && this.playerTeam === 'CT' && this.bombPlanted && distToBomb < 3.4;
 
+    const allRemoteActors: RemoteHumanActor[] = [
+      ...Array.from(this.remoteHumans.values()),
+      ...Array.from(this.clientBotProxies.values()),
+    ];
+
     const radarActors: RadarActor[] = [
       {
         id: 'player',
@@ -3741,14 +4114,29 @@ export class GameEngine {
         alive: b.alive,
         isPlayer: false,
         hasC4: b.hasC4,
-        spotted: b.team === this.playerTeam || Math.hypot(b.x - this.playerPos.x, b.z - this.playerPos.z) < 28,
+        spotted:
+          (this.mode !== 'ffa' && b.team === this.playerTeam) ||
+          Math.hypot(b.x - this.playerPos.x, b.z - this.playerPos.z) < 28,
+      })),
+      ...allRemoteActors.map((ra) => ({
+        id: ra.uid,
+        x: ra.x,
+        z: ra.z,
+        yaw: ra.yaw,
+        team: ra.team,
+        alive: ra.alive,
+        isPlayer: false,
+        hasC4: false,
+        spotted:
+          (this.mode !== 'ffa' && ra.team === this.playerTeam) ||
+          Math.hypot(ra.x - this.playerPos.x, ra.z - this.playerPos.z) < 32,
       })),
     ];
 
     const scoreboard: ScoreboardRow[] = [
       {
         id: 'player',
-        name: 'YOU',
+        name: this.mpSession ? `${this.mpLocalName} (YOU)` : 'YOU',
         team: this.playerTeam,
         alive: this.playerAlive,
         kills: this.playerKills,
@@ -3756,6 +4144,9 @@ export class GameEngine {
         money: this.playerMoney,
         hp: this.playerHP,
         isPlayer: true,
+        isBot: false,
+        isRemotePlayer: Boolean(this.mpSession),
+        pingMs: this.netPingMs,
         hasC4: this.hasC4,
       },
       ...this.bots.map((b) => ({
@@ -3768,7 +4159,25 @@ export class GameEngine {
         money: b.money,
         hp: Math.round(b.hp),
         isPlayer: false,
+        isBot: true,
+        isRemotePlayer: false,
+        pingMs: 0,
         hasC4: b.hasC4,
+      })),
+      ...allRemoteActors.map((ra) => ({
+        id: ra.uid,
+        name: ra.name,
+        team: ra.team,
+        alive: ra.alive,
+        kills: ra.kills,
+        deaths: ra.deaths,
+        money: 16000,
+        hp: Math.round(ra.hp),
+        isPlayer: false,
+        isBot: ra.isBot,
+        isRemotePlayer: !ra.isBot,
+        pingMs: ra.pingMs,
+        hasC4: false,
       })),
     ];
 
@@ -3849,11 +4258,50 @@ export class GameEngine {
       fps: this.fpsDisplay,
       drawCalls: this.renderer.info.render.calls,
       noclip: this.noclip,
+      networkStatus: this.mpSession
+        ? {
+            enabled: true,
+            isHost: this.isMpHost,
+            roomCode: this.mpRoom?.roomCode ?? '',
+            pingMs: this.netPingMs,
+            packetLossPct: this.netPacketLossPct,
+            connectionMode: this.netConnectionMode,
+            tickRate: this.mpTickRate,
+            hostDisconnected: this.hostDisconnected,
+            hostDisconnectReason: this.hostDisconnectReason,
+          }
+        : undefined,
       matchStats: this.matchOver
         ? (() => {
+            const arenaEval =
+              this.mode === 'tdm' || this.mode === 'ffa' || this.mode === 'deathmatch'
+                ? evaluateArenaWinner({
+                    mode: this.mode,
+                    playerId: 'player',
+                    playerTeam: this.playerTeam,
+                    playerKills: this.playerKills,
+                    scoreCT: this.scoreCT,
+                    scoreT: this.scoreT,
+                    scoreLimit: this.arenaScoreLimit,
+                    actors: scoreboard.map((r) => ({
+                      id: r.id,
+                      name: r.name,
+                      team: r.team,
+                      kills: r.kills,
+                      deaths: r.deaths,
+                    })),
+                    timeExpired: true,
+                  })
+                : null;
             const pScore = this.playerTeam === 'CT' ? this.scoreCT : this.scoreT;
             const eScore = this.playerTeam === 'CT' ? this.scoreT : this.scoreCT;
-            const res: 'WIN' | 'LOSS' | 'DRAW' = pScore > eScore ? 'WIN' : pScore < eScore ? 'LOSS' : 'DRAW';
+            const res: 'WIN' | 'LOSS' | 'DRAW' = arenaEval
+              ? arenaEval.result
+              : pScore > eScore
+                ? 'WIN'
+                : pScore < eScore
+                  ? 'LOSS'
+                  : 'DRAW';
             const delta = computeRatingDelta(res, this.playerKills, this.playerDeaths, this.playerMvps);
             const rBefore = this.initialRating;
             const rAfter = Math.max(0, rBefore + delta);
@@ -3987,10 +4435,19 @@ export class GameEngine {
               this.startRound(false);
             }
           }
+        } else if (this.mode === 'tdm' || this.mode === 'ffa' || this.mode === 'deathmatch') {
+          if (!this.mpSession || this.isMpHost) {
+            this.phaseTimer = Math.max(0, this.phaseTimer - dt);
+            if (this.phaseTimer <= 0) {
+              this.checkArenaMatchEnd(true);
+            }
+          }
         }
 
         this.updatePlayer(dt);
         this.updateBots(dt);
+        this.updateRemoteHumans(dt);
+        this.updateMultiplayerSync(dt);
         this.updateWorldEffects(dt);
       }
       this.updateCameraAndViewmodel(dt);
@@ -4014,10 +4471,914 @@ export class GameEngine {
     }
   };
 
+  // === Hybrid Player-Hosted Multiplayer Methods ===
+
+  private initMultiplayerNetworking(): void {
+    const sess = this.mpSession;
+    if (!sess) return;
+
+    this.netMesh = new WebRtcStarMesh({
+      roomId: sess.room.roomId,
+      localUid: sess.localUid,
+      hostUid: sess.room.hostId,
+      settings: this.settings,
+      callbacks: {
+        onPacket: (fromUid, pkt) => this.handleNetPacket(fromUid, pkt),
+        onPeerStateChange: (peerUid, mode, pingMs) => {
+          const rh = this.remoteHumans.get(peerUid);
+          if (rh) {
+            rh.connectionMode = mode;
+            rh.pingMs = pingMs;
+          }
+        },
+        onHostDisconnected: (reason) => {
+          if (this.hostDisconnected || this.disposed) return;
+          this.hostDisconnected = true;
+          this.hostDisconnectReason = reason;
+          this.paused = true;
+          this.clearInputs();
+          this.safeExitPointerLock();
+          this.emitHud();
+        },
+        onLocalNetworkMetrics: ({ pingMs, packetLossPct, connectionMode }) => {
+          this.netPingMs = pingMs;
+          this.netPacketLossPct = packetLossPct;
+          this.netConnectionMode = connectionMode;
+        },
+      },
+    });
+
+    this.syncRemoteHumanMembers(sess.members);
+    this.netMesh.syncMembers(sess.members);
+
+    this.mpRoomUnsub = subscribeRoomAndMembers(
+      sess.room.roomId,
+      (room) => {
+        if (this.disposed) return;
+        this.mpRoom = room;
+        if (!room || room.status === 'finished') {
+          if (!this.isMpHost && !this.matchOver) {
+            this.netMesh?.notifyHostRoomClosed('Host menutup room atau pertandingan telah selesai.');
+          }
+          return;
+        }
+        if (room.tickRate && room.tickRate !== this.mpTickRate) {
+          this.mpTickRate = room.tickRate;
+        }
+      },
+      (members) => {
+        if (this.disposed) return;
+        const stillInRoom = members.some((m) => m.uid === sess.localUid);
+        if (!stillInRoom && !this.isMpHost && !this.matchOver) {
+          this.netMesh?.notifyHostRoomClosed('Kamu dikeluarkan dari room atau room berakhir.');
+          return;
+        }
+        this.syncRemoteHumanMembers(members);
+        this.netMesh?.syncMembers(members);
+      },
+      () => {
+        // Ignore transient Firestore snapshot warnings while tearing down
+      }
+    );
+
+    if (this.isMpHost) {
+      this.mpHeartbeatId = window.setInterval(() => {
+        if (!this.disposed && this.mpRoom && !this.matchOver) {
+          void updateRoomStatusAsHost(this.mpRoom.roomId, {
+            playerCount: Math.max(1, 1 + this.remoteHumans.size),
+          }).catch(() => {});
+        }
+      }, 12_000);
+    }
+  }
+
+  private syncRemoteHumanMembers(members: RoomMember[]): void {
+    const sess = this.mpSession;
+    if (!sess) return;
+    const activeIds = new Set<string>();
+    for (const m of members) {
+      if (m.uid === sess.localUid) continue;
+      activeIds.add(m.uid);
+      if (!this.remoteHumans.has(m.uid)) {
+        const spPool = m.team === 'CT' ? this.map.spawnsCT : this.map.spawnsT;
+        const sp = spPool[this.remoteHumans.size % spPool.length];
+        const actor = this.createRemoteActor(m.uid, m.displayName, false, m.team, sp.x, sp.y, sp.z, sp.yaw, 'ak47');
+        actor.pingMs = m.pingMs;
+        actor.connectionMode = m.connectionMode;
+        this.remoteHumans.set(m.uid, actor);
+      } else {
+        const existing = this.remoteHumans.get(m.uid)!;
+        existing.team = m.team;
+        existing.name = m.displayName;
+      }
+    }
+    for (const [uid, actor] of this.remoteHumans) {
+      if (!activeIds.has(uid)) {
+        this.scene.remove(actor.refs.group);
+        this.remoteHumans.delete(uid);
+      }
+    }
+  }
+
+  private createRemoteActor(
+    uid: string,
+    name: string,
+    isBot: boolean,
+    team: Team,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    weapon: WeaponId
+  ): RemoteHumanActor {
+    const refs = buildAgentModel(team, uid, weapon);
+    refs.group.add(createActorBadgeSprite(name, isBot, team, this.mode === 'ffa'));
+    refs.group.position.set(x, y, z);
+    refs.group.rotation.set(0, yaw, 0);
+    this.scene.add(refs.group);
+    return {
+      uid,
+      name,
+      isBot,
+      team,
+      alive: true,
+      hp: 100,
+      armor: 100,
+      hasHelmet: true,
+      x,
+      y,
+      z,
+      yaw,
+      pitch: 0,
+      targetX: x,
+      targetY: y,
+      targetZ: z,
+      targetYaw: yaw,
+      crouch: false,
+      crouchBlend: 0,
+      weapon,
+      kills: 0,
+      deaths: 0,
+      pingMs: 0,
+      connectionMode: 'connecting',
+      refs,
+      walkCycle: Math.random() * 4,
+      muzzleTimer: 0,
+      recoilKick: 0,
+      hitFlashTimer: 0,
+      lastShotMs: 0,
+      respawnTimer: 0,
+      footstepAccum: 0,
+    };
+  }
+
+  private updateMultiplayerSync(dt: number): void {
+    if (!this.mpSession || !this.netMesh || this.hostDisconnected) return;
+    const interval = 1 / Math.max(10, Math.min(30, this.mpTickRate));
+
+    if (this.isMpHost) {
+      this.netSnapAccum += dt;
+      if (this.netSnapAccum >= interval) {
+        this.netSnapAccum = 0;
+        this.broadcastHostSnapshot();
+      }
+    } else {
+      this.netClientAccum += dt;
+      if (this.netClientAccum >= interval) {
+        this.netClientAccum = 0;
+        this.netMesh.sendToHost(
+          {
+            t: 'cstate',
+            seq: this.netSeq++,
+            x: Number(this.playerPos.x.toFixed(2)),
+            y: Number(this.playerPos.y.toFixed(2)),
+            z: Number(this.playerPos.z.toFixed(2)),
+            yaw: Number(this.playerYaw.toFixed(3)),
+            pitch: Number(this.playerPitch.toFixed(3)),
+            crouch: this.playerCrouching,
+            weapon: this.getActiveWeapon(),
+          },
+          false
+        );
+      }
+    }
+
+    // Periodically sync live Ping & ICE mode to Firestore room member card
+    this.netMemberSyncAccum += dt;
+    if (this.netMemberSyncAccum >= 6.0 && this.mpRoom) {
+      this.netMemberSyncAccum = 0;
+      void updateMemberStatus(this.mpRoom.roomId, this.mpSession.localUid, {
+        pingMs: Math.max(0, Math.round(this.netPingMs)),
+        connectionMode: this.netConnectionMode,
+      }).catch(() => {});
+    }
+  }
+
+  private broadcastHostSnapshot(): void {
+    if (!this.mpSession || !this.netMesh) return;
+    const actors: WireActorState[] = [
+      {
+        id: this.mpSession.localUid,
+        name: this.mpLocalName,
+        isBot: false,
+        team: this.playerTeam,
+        alive: this.playerAlive,
+        hp: Math.round(this.playerHP),
+        armor: Math.round(this.playerArmor),
+        x: Number(this.playerPos.x.toFixed(2)),
+        y: Number(this.playerPos.y.toFixed(2)),
+        z: Number(this.playerPos.z.toFixed(2)),
+        yaw: Number(this.playerYaw.toFixed(3)),
+        pitch: Number(this.playerPitch.toFixed(3)),
+        crouch: this.playerCrouching,
+        weapon: this.getActiveWeapon(),
+        kills: this.playerKills,
+        deaths: this.playerDeaths,
+        pingMs: 0,
+      },
+      ...Array.from(this.remoteHumans.values()).map((rh) => ({
+        id: rh.uid,
+        name: rh.name,
+        isBot: false,
+        team: rh.team,
+        alive: rh.alive,
+        hp: Math.round(rh.hp),
+        armor: Math.round(rh.armor),
+        x: Number(rh.x.toFixed(2)),
+        y: Number(rh.y.toFixed(2)),
+        z: Number(rh.z.toFixed(2)),
+        yaw: Number(rh.yaw.toFixed(3)),
+        pitch: Number(rh.pitch.toFixed(3)),
+        crouch: rh.crouch,
+        weapon: rh.weapon,
+        kills: rh.kills,
+        deaths: rh.deaths,
+        pingMs: rh.pingMs,
+      })),
+      ...this.bots.map((b) => ({
+        id: b.id,
+        name: b.name,
+        isBot: true,
+        team: b.team,
+        alive: b.alive,
+        hp: Math.round(b.hp),
+        armor: Math.round(b.armor),
+        x: Number(b.x.toFixed(2)),
+        y: Number(b.y.toFixed(2)),
+        z: Number(b.z.toFixed(2)),
+        yaw: Number(b.yaw.toFixed(3)),
+        pitch: 0,
+        crouch: b.crouchBlend > 0.4,
+        weapon: b.weapon,
+        kills: b.kills,
+        deaths: b.deaths,
+        pingMs: 0,
+      })),
+    ];
+
+    const pkt: WireSnapshotPacket = {
+      t: 'snap',
+      seq: this.netSeq++,
+      serverTime: Date.now(),
+      phase: this.phase,
+      timer: Number(this.phaseTimer.toFixed(1)),
+      scoreCT: this.scoreCT,
+      scoreT: this.scoreT,
+      matchOver: this.matchOver,
+      winner: null,
+      actors,
+    };
+    this.netMesh.broadcastFromHost(pkt, false);
+  }
+
+  private handleNetPacket(fromUid: string, pkt: WirePacket): void {
+    if (!this.mpSession || this.disposed) return;
+
+    if (this.isMpHost) {
+      if (pkt.t === 'cstate') {
+        const rh = this.remoteHumans.get(fromUid);
+        if (!rh) return;
+        rh.targetX = pkt.x;
+        rh.targetY = pkt.y;
+        rh.targetZ = pkt.z;
+        rh.targetYaw = pkt.yaw;
+        rh.pitch = pkt.pitch;
+        rh.crouch = pkt.crouch;
+        rh.weapon = pkt.weapon;
+      } else if (pkt.t === 'shot') {
+        this.handleRemoteShotOnHost(fromUid, pkt);
+      }
+      return;
+    }
+
+    // Client handling packets from Host
+    if (pkt.t === 'snap') {
+      this.applyHostSnapshotOnClient(pkt);
+    } else if (pkt.t === 'dmg') {
+      this.applyDamageEventOnClient(pkt);
+    } else if (pkt.t === 'shotfx') {
+      this.applyShotFxOnClient(pkt);
+    } else if (pkt.t === 'kill') {
+      this.applyKillFeedEventOnClient(pkt);
+    } else if (pkt.t === 'respawn') {
+      this.applyRespawnEventOnClient(pkt);
+    } else if (pkt.t === 'ctrl' && pkt.action === 'kick' && pkt.targetUid === this.mpSession.localUid) {
+      this.netMesh?.notifyHostRoomClosed('Kamu dikeluarkan dari pertandingan oleh Host.');
+    }
+  }
+
+  private handleRemoteShotOnHost(fromUid: string, pkt: WireShotPacket): void {
+    const shooter = this.remoteHumans.get(fromUid);
+    if (!shooter || !shooter.alive || this.matchOver || this.phase === 'freeze') return;
+    const wDef = WEAPONS[pkt.weapon] ?? WEAPONS.ak47;
+    const nowMs = performance.now();
+    if (!validateShotFireRate(shooter.lastShotMs, nowMs, wDef.fireRate)) {
+      return; // Host anti-cheat drops fire-rate spam
+    }
+    shooter.lastShotMs = nowMs;
+    shooter.recoilKick = 0.085;
+    shooter.muzzleTimer = 0.055;
+    shooter.refs.muzzleFlash.visible = true;
+
+    const origin = _rayOrigin.set(pkt.ox, pkt.oy, pkt.oz);
+    const dir = _rayDir.set(pkt.dx, pkt.dy, pkt.dz);
+    if (dir.lengthSq() < 0.0001) return;
+    dir.normalize();
+
+    this.raycaster.set(origin, dir);
+    this.raycaster.near = 0.15;
+    this.raycaster.far = wDef.range;
+
+    // Collect world walls + bots + other remote humans + local host player proxy
+    const hostHitMesh =
+      this.playerAlive && this.isHostilePair(shooter.team, shooter.uid, this.playerTeam, 'player')
+        ? this.buildTemporaryHostHitMesh()
+        : null;
+    const enemyMeshes = this.collectEnemyHitMeshes(shooter.team, shooter.uid);
+    if (hostHitMesh) enemyMeshes.push(hostHitMesh);
+
+    const hits = this.raycaster.intersectObjects([...this.map.bulletMeshes, ...enemyMeshes], false);
+    let tracerEnd = origin.clone().addScaledVector(dir, Math.min(48, wDef.range));
+    let wallbang = false;
+    let passedWalls = 0;
+
+    for (const hit of hits) {
+      const actorId = hit.object.userData.actorId as string | undefined;
+      if (actorId) {
+        if (actorId === fromUid) continue;
+        tracerEnd = hit.point.clone();
+        const hitZone = (hit.object.userData.hitZone as HitZone) ?? 'chest';
+        if (actorId === 'player') {
+          const dmg = calculateWeaponDamage({
+            weapon: wDef,
+            hitZone,
+            targetArmor: this.playerArmor,
+            targetHasHelmet: this.playerHasHelmet,
+            distance: hit.distance,
+            wallbang,
+          });
+          this.damagePlayer(
+            dmg.hpDamage,
+            { id: shooter.uid, name: shooter.name, team: shooter.team, weapon: pkt.weapon, x: shooter.x, y: shooter.y, z: shooter.z },
+            hitZone === 'head'
+          );
+          this.netMesh?.sendToPeer(
+            shooter.uid,
+            {
+              t: 'dmg',
+              targetId: 'player',
+              attackerId: shooter.uid,
+              attackerName: shooter.name,
+              attackerTeam: shooter.team,
+              hpDamage: dmg.hpDamage,
+              armorDamage: dmg.armorDamage,
+              newHp: Math.max(0, Math.round(this.playerHP)),
+              newArmor: Math.max(0, Math.round(this.playerArmor)),
+              weapon: pkt.weapon,
+              headshot: hitZone === 'head',
+              killed: !this.playerAlive,
+              ax: shooter.x,
+              az: shooter.z,
+            },
+            true
+          );
+          break;
+        }
+
+        const bot = this.bots.find((b) => b.id === actorId);
+        if (bot && bot.alive) {
+          const dmg = calculateWeaponDamage({
+            weapon: wDef,
+            hitZone,
+            targetArmor: bot.armor,
+            targetHasHelmet: bot.hasHelmet,
+            distance: hit.distance,
+            wallbang,
+          });
+          this.damageBot(bot, dmg.hpDamage, dmg.armorDamage, pkt.weapon, hitZone === 'head', wallbang, hitZone, shooter.uid);
+          if (bot.alive) {
+            this.netMesh?.sendToPeer(
+              shooter.uid,
+              {
+                t: 'dmg',
+                targetId: bot.id,
+                attackerId: shooter.uid,
+                attackerName: shooter.name,
+                attackerTeam: shooter.team,
+                hpDamage: dmg.hpDamage,
+                armorDamage: dmg.armorDamage,
+                newHp: Math.round(bot.hp),
+                newArmor: Math.round(bot.armor),
+                weapon: pkt.weapon,
+                headshot: hitZone === 'head',
+                killed: false,
+                ax: shooter.x,
+                az: shooter.z,
+              },
+              true
+            );
+          }
+          break;
+        }
+
+        const targetRh = this.remoteHumans.get(actorId);
+        if (targetRh && targetRh.alive) {
+          const dmg = calculateWeaponDamage({
+            weapon: wDef,
+            hitZone,
+            targetArmor: targetRh.armor,
+            targetHasHelmet: targetRh.hasHelmet,
+            distance: hit.distance,
+            wallbang,
+          });
+          this.applyAuthoritativeDamageToRemoteHuman(
+            targetRh,
+            dmg.hpDamage,
+            dmg.armorDamage,
+            pkt.weapon,
+            hitZone === 'head',
+            wallbang,
+            shooter.uid,
+            shooter.team
+          );
+          break;
+        }
+      } else {
+        if (hit.object.userData.penetrable && passedWalls < 1 && wDef.penetration > 0.35) {
+          wallbang = true;
+          passedWalls += 1;
+          continue;
+        }
+        tracerEnd = hit.point.clone();
+        break;
+      }
+    }
+
+    if (hostHitMesh) {
+      hostHitMesh.geometry.dispose();
+      (hostHitMesh.material as THREE.Material).dispose();
+    }
+
+    this.spawnTracerLine(origin.clone().addScaledVector(dir, 0.55), tracerEnd);
+    const sp = computeSpatialAudio(this.playerPos.x, this.playerPos.z, this.playerYaw, shooter.x, shooter.z, 52);
+    if (sp.gain > 0.02) {
+      soundManager.play(pkt.weapon as SoundKey, 0.42 * sp.gain, 0.06, sp.pan);
+    }
+
+    const fx: WireShotFxEvent = {
+      t: 'shotfx',
+      shooterId: shooter.uid,
+      weapon: pkt.weapon,
+      ox: Number(origin.x.toFixed(2)),
+      oy: Number(origin.y.toFixed(2)),
+      oz: Number(origin.z.toFixed(2)),
+      ex: Number(tracerEnd.x.toFixed(2)),
+      ey: Number(tracerEnd.y.toFixed(2)),
+      ez: Number(tracerEnd.z.toFixed(2)),
+    };
+    this.netMesh?.broadcastFromHost(fx, false, shooter.uid);
+  }
+
+  private buildTemporaryHostHitMesh(): THREE.Mesh {
+    const h = this.playerCrouching ? 1.25 : 1.72;
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, h, 0.56),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    mesh.position.set(this.playerPos.x, this.playerPos.y + h / 2, this.playerPos.z);
+    mesh.userData.actorId = 'player';
+    mesh.userData.hitZone = 'chest';
+    mesh.updateMatrixWorld(true);
+    return mesh;
+  }
+
+  private applyAuthoritativeDamageToRemoteHuman(
+    victim: RemoteHumanActor,
+    hpDamage: number,
+    armorDamage: number,
+    weapon: WeaponId,
+    headshot: boolean,
+    wallbang: boolean,
+    attackerId: string,
+    attackerTeam: Team
+  ): void {
+    if (!victim.alive) return;
+    victim.hp = Math.max(0, victim.hp - hpDamage);
+    victim.armor = Math.max(0, victim.armor - armorDamage);
+    victim.hitFlashTimer = 0.07;
+
+    const isHostAttacker = attackerId === 'player' || attackerId === this.mpSession?.localUid;
+    const attackerName = isHostAttacker
+      ? this.mpLocalName
+      : this.remoteHumans.get(attackerId)?.name ?? this.bots.find((b) => b.id === attackerId)?.name ?? 'OPERATOR';
+
+    const killed = victim.hp <= 0;
+    if (killed) {
+      victim.alive = false;
+      victim.deaths += 1;
+      victim.respawnTimer = 2.5;
+      victim.refs.group.visible = false;
+
+      if (isHostAttacker) {
+        this.playerKills += 1;
+        if (headshot) {
+          this.playerHeadshots += 1;
+          this.callbacks.onMissionEvent('headshot');
+        }
+        this.callbacks.onMissionEvent('kill');
+        this.hitMarker = 'kill';
+        this.hitMarkerTimer = 0.3;
+        this.killFlash = Math.min(0.7, this.killFlash + (headshot ? 0.42 : 0.28));
+      } else {
+        const atkRh = this.remoteHumans.get(attackerId);
+        if (atkRh) atkRh.kills += 1;
+        const atkBot = this.bots.find((b) => b.id === attackerId);
+        if (atkBot) atkBot.kills += 1;
+      }
+
+      if (this.mode === 'tdm') {
+        if (attackerTeam === 'CT') this.scoreCT += 1;
+        else this.scoreT += 1;
+      }
+
+      this.pushKillFeed({
+        killerName: attackerName,
+        killerTeam: attackerTeam,
+        victimName: victim.name,
+        victimTeam: victim.team,
+        weaponId: weapon,
+        headshot,
+        wallbang,
+      });
+      this.netMesh?.broadcastFromHost(
+        {
+          t: 'kill',
+          killerName: attackerName,
+          killerTeam: attackerTeam,
+          victimName: victim.name,
+          victimTeam: victim.team,
+          weapon,
+          headshot,
+          wallbang,
+        },
+        true
+      );
+      this.checkArenaMatchEnd(false);
+    } else if (isHostAttacker) {
+      this.hitMarker = headshot ? 'head' : 'body';
+      this.hitMarkerTimer = 0.16;
+      soundManager.play(headshot ? 'headshot' : 'hit', headshot ? 0.95 : 0.7);
+    }
+
+    const dmgPkt: WireDamageEvent = {
+      t: 'dmg',
+      targetId: victim.uid,
+      attackerId: isHostAttacker && this.mpSession ? this.mpSession.localUid : attackerId,
+      attackerName,
+      attackerTeam,
+      hpDamage,
+      armorDamage,
+      newHp: Math.round(victim.hp),
+      newArmor: Math.round(victim.armor),
+      weapon,
+      headshot,
+      killed,
+      ax: isHostAttacker ? this.playerPos.x : this.remoteHumans.get(attackerId)?.x ?? victim.x,
+      az: isHostAttacker ? this.playerPos.z : this.remoteHumans.get(attackerId)?.z ?? victim.z,
+    };
+    this.netMesh?.sendToPeer(victim.uid, dmgPkt, true);
+    if (!isHostAttacker && attackerId && this.remoteHumans.has(attackerId)) {
+      this.netMesh?.sendToPeer(attackerId, dmgPkt, true);
+    }
+  }
+
+  private applyHostSnapshotOnClient(pkt: WireSnapshotPacket): void {
+    const localUid = this.mpSession?.localUid;
+    if (!localUid) return;
+    this.phaseTimer = pkt.timer;
+    this.scoreCT = pkt.scoreCT;
+    this.scoreT = pkt.scoreT;
+
+    const seenBotIds = new Set<string>();
+    for (const a of pkt.actors) {
+      if (a.id === localUid) {
+        this.playerKills = a.kills;
+        this.playerDeaths = a.deaths;
+        this.playerTeam = a.team;
+        this.playerHP = a.hp;
+        this.playerArmor = a.armor;
+        this.playerAlive = a.alive;
+        continue;
+      }
+
+      const mapTarget = a.isBot ? this.clientBotProxies : this.remoteHumans;
+      if (a.isBot) seenBotIds.add(a.id);
+
+      let actor = mapTarget.get(a.id);
+      if (!actor) {
+        actor = this.createRemoteActor(a.id, a.name, a.isBot, a.team, a.x, a.y, a.z, a.yaw, a.weapon);
+        mapTarget.set(a.id, actor);
+      }
+      actor.targetX = a.x;
+      actor.targetY = a.y;
+      actor.targetZ = a.z;
+      actor.targetYaw = a.yaw;
+      actor.pitch = a.pitch;
+      actor.crouch = a.crouch;
+      actor.alive = a.alive;
+      actor.hp = a.hp;
+      actor.armor = a.armor;
+      actor.kills = a.kills;
+      actor.deaths = a.deaths;
+      actor.pingMs = a.pingMs;
+      actor.team = a.team;
+      actor.weapon = a.weapon;
+      actor.refs.group.visible = a.alive;
+    }
+
+    for (const [bid, proxy] of this.clientBotProxies) {
+      if (!seenBotIds.has(bid)) {
+        this.scene.remove(proxy.refs.group);
+        this.clientBotProxies.delete(bid);
+      }
+    }
+
+    if (pkt.matchOver && !this.matchOver) {
+      this.checkArenaMatchEnd(true);
+    }
+  }
+
+  private applyDamageEventOnClient(pkt: WireDamageEvent): void {
+    const localUid = this.mpSession?.localUid;
+    if (!localUid) return;
+
+    if (pkt.targetId === localUid) {
+      this.playerHP = pkt.newHp;
+      this.playerArmor = pkt.newArmor;
+      this.damageFlash = Math.min(0.8, this.damageFlash + 0.35);
+      this.trauma = Math.min(0.6, this.trauma + 0.22);
+      const dx = pkt.ax - this.playerPos.x;
+      const dz = pkt.az - this.playerPos.z;
+      const worldAngle = Math.atan2(-dx, -dz);
+      const relAngle = Math.atan2(Math.sin(worldAngle - this.playerYaw), Math.cos(worldAngle - this.playerYaw));
+      this.damageIndicators.push({ id: this.nextDamageId++, angleRad: -relAngle, alpha: 1.0 });
+      if (this.damageIndicators.length > 4) this.damageIndicators.shift();
+      if (pkt.killed) {
+        this.playerAlive = false;
+        this.scopeLevel = 0;
+        this.updateCameraFov();
+      }
+    } else if (pkt.attackerId === localUid) {
+      if (pkt.killed) {
+        this.hitMarker = 'kill';
+        this.hitMarkerTimer = 0.3;
+        this.killFlash = Math.min(0.7, this.killFlash + (pkt.headshot ? 0.42 : 0.28));
+        this.callbacks.onMissionEvent('kill');
+        if (pkt.headshot) {
+          this.playerHeadshots += 1;
+          this.callbacks.onMissionEvent('headshot');
+          soundManager.play('headshot', 0.95);
+        } else {
+          soundManager.play('hit', 0.75);
+        }
+      } else {
+        this.hitMarker = pkt.headshot ? 'head' : 'body';
+        this.hitMarkerTimer = 0.16;
+        soundManager.play(pkt.headshot ? 'headshot' : 'hit', pkt.headshot ? 0.95 : 0.7);
+      }
+    }
+  }
+
+  private applyShotFxOnClient(pkt: WireShotFxEvent): void {
+    const start = _vecA.set(pkt.ox, pkt.oy, pkt.oz);
+    const end = _vecB.set(pkt.ex, pkt.ey, pkt.ez);
+    this.spawnTracerLine(start, end);
+    const actor = this.remoteHumans.get(pkt.shooterId) ?? this.clientBotProxies.get(pkt.shooterId);
+    if (actor) {
+      actor.recoilKick = 0.085;
+      actor.muzzleTimer = 0.055;
+      actor.refs.muzzleFlash.visible = true;
+    }
+    const sp = computeSpatialAudio(this.playerPos.x, this.playerPos.z, this.playerYaw, pkt.ox, pkt.oz, 52);
+    if (sp.gain > 0.02) {
+      soundManager.play(pkt.weapon as SoundKey, 0.4 * sp.gain, 0.06, sp.pan);
+    }
+  }
+
+  private applyKillFeedEventOnClient(pkt: WireKillFeedEvent): void {
+    this.pushKillFeed({
+      killerName: pkt.killerName,
+      killerTeam: pkt.killerTeam,
+      victimName: pkt.victimName,
+      victimTeam: pkt.victimTeam,
+      weaponId: pkt.weapon,
+      headshot: pkt.headshot,
+      wallbang: pkt.wallbang,
+    });
+  }
+
+  private applyRespawnEventOnClient(pkt: WireRespawnEvent): void {
+    if (pkt.targetId !== this.mpSession?.localUid) return;
+    this.playerPos.set(pkt.x, pkt.y, pkt.z);
+    this.playerYaw = pkt.yaw;
+    this.playerHP = 100;
+    this.playerArmor = 100;
+    this.playerTeam = pkt.team;
+    this.playerAlive = true;
+  }
+
+  private updateRemoteHumans(dt: number): void {
+    const updateActorList = (map: Map<string, RemoteHumanActor>) => {
+      for (const actor of map.values()) {
+        if (this.isMpHost && !actor.isBot && !actor.alive) {
+          actor.respawnTimer -= dt;
+          if (actor.respawnTimer <= 0) {
+            const spPool =
+              this.mode === 'tdm'
+                ? actor.team === 'CT'
+                  ? this.map.spawnsCT
+                  : this.map.spawnsT
+                : [...this.map.spawnsCT, ...this.map.spawnsT];
+            const sp = spPool[Math.floor(Math.random() * spPool.length)];
+            actor.x = sp.x;
+            actor.y = sp.y;
+            actor.z = sp.z;
+            actor.targetX = sp.x;
+            actor.targetY = sp.y;
+            actor.targetZ = sp.z;
+            actor.yaw = sp.yaw;
+            actor.targetYaw = sp.yaw;
+            actor.hp = 100;
+            actor.armor = 100;
+            actor.alive = true;
+            actor.refs.group.visible = true;
+            this.netMesh?.sendToPeer(
+              actor.uid,
+              { t: 'respawn', targetId: actor.uid, x: sp.x, y: sp.y, z: sp.z, yaw: sp.yaw, team: actor.team },
+              true
+            );
+          }
+          continue;
+        }
+
+        if (!actor.alive) {
+          actor.refs.group.visible = false;
+          continue;
+        }
+        actor.refs.group.visible = true;
+
+        if (actor.muzzleTimer > 0) {
+          actor.muzzleTimer -= dt;
+          if (actor.muzzleTimer <= 0) actor.refs.muzzleFlash.visible = false;
+        }
+        if (actor.hitFlashTimer > 0) {
+          actor.hitFlashTimer -= dt;
+          (actor.refs.torsoMesh.material as THREE.MeshStandardMaterial).emissive.setHex(
+            actor.hitFlashTimer > 0 ? 0xffffff : 0x000000
+          );
+        }
+        actor.recoilKick = THREE.MathUtils.damp(actor.recoilKick, 0, 14, dt);
+
+        const prevX = actor.x;
+        const prevZ = actor.z;
+        actor.x = THREE.MathUtils.damp(actor.x, actor.targetX, 16, dt);
+        actor.y = THREE.MathUtils.damp(actor.y, actor.targetY, 16, dt);
+        actor.z = THREE.MathUtils.damp(actor.z, actor.targetZ, 16, dt);
+        actor.yaw = dampAngle(actor.yaw, actor.targetYaw, 18, dt);
+
+        const moveDist = Math.hypot(actor.x - prevX, actor.z - prevZ);
+        const speed = moveDist / Math.max(0.001, dt);
+        const speedRatio = THREE.MathUtils.clamp(speed / 5.2, 0, 1);
+        actor.crouchBlend = THREE.MathUtils.damp(actor.crouchBlend, actor.crouch ? 1 : 0, 12, dt);
+
+        if (speed > 0.15) {
+          actor.walkCycle += moveDist * 2.35;
+          if (speed > 1.8 && (this.mode === 'ffa' || actor.team !== this.playerTeam)) {
+            actor.footstepAccum += moveDist;
+            if (actor.footstepAccum > 2.8) {
+              actor.footstepAccum = 0;
+              const sp = computeSpatialAudio(this.playerPos.x, this.playerPos.z, this.playerYaw, actor.x, actor.z, 24);
+              if (sp.gain > 0.04) {
+                soundManager.playFootstep(getSurfaceType(this.map.id, actor.x, actor.z, actor.y), 0.3 * sp.gain, sp.pan);
+              }
+            }
+          }
+        }
+
+        const swing = Math.sin(actor.walkCycle) * 0.56 * speedRatio;
+        const crouchDrop = actor.crouchBlend * 0.24;
+        actor.refs.group.position.set(actor.x, actor.y, actor.z);
+        actor.refs.group.rotation.set(0, actor.yaw, 0);
+        actor.refs.leftLeg.rotation.x = swing - actor.crouchBlend * 0.32;
+        actor.refs.rightLeg.rotation.x = -swing - actor.crouchBlend * 0.22;
+        actor.refs.leftKnee.rotation.x = Math.max(0, -Math.sin(actor.walkCycle - 0.5)) * 0.78 * speedRatio + actor.crouchBlend * 0.6;
+        actor.refs.rightKnee.rotation.x = Math.max(0, Math.sin(actor.walkCycle - 0.5)) * 0.78 * speedRatio + actor.crouchBlend * 0.52;
+        actor.refs.upperBody.position.y = 0.88 - crouchDrop + Math.abs(Math.sin(actor.walkCycle)) * 0.055 * speedRatio;
+        actor.refs.upperBody.rotation.x = -0.1 * speedRatio - actor.crouchBlend * 0.12 - actor.recoilKick * 0.35;
+        actor.refs.weaponPivot.position.set(0.24, 0.44, -0.2 + actor.recoilKick);
+        actor.refs.weaponPivot.rotation.set(actor.recoilKick * 1.8, 0, 0);
+      }
+    };
+
+    updateActorList(this.remoteHumans);
+    updateActorList(this.clientBotProxies);
+  }
+
+  private checkArenaMatchEnd(timeExpired: boolean): void {
+    if (this.arenaMatchFinished || this.matchOver) return;
+    if (this.mode !== 'tdm' && this.mode !== 'ffa' && this.mode !== 'deathmatch') return;
+
+    const allActors = [
+      { id: 'player', name: this.mpLocalName, team: this.playerTeam, kills: this.playerKills, deaths: this.playerDeaths },
+      ...this.bots.map((b) => ({ id: b.id, name: b.name, team: b.team, kills: b.kills, deaths: b.deaths })),
+      ...Array.from(this.remoteHumans.values()).map((rh) => ({
+        id: rh.uid,
+        name: rh.name,
+        team: rh.team,
+        kills: rh.kills,
+        deaths: rh.deaths,
+      })),
+      ...Array.from(this.clientBotProxies.values()).map((cp) => ({
+        id: cp.uid,
+        name: cp.name,
+        team: cp.team,
+        kills: cp.kills,
+        deaths: cp.deaths,
+      })),
+    ];
+
+    const evalRes = evaluateArenaWinner({
+      mode: this.mode,
+      playerId: 'player',
+      playerTeam: this.playerTeam,
+      playerKills: this.playerKills,
+      scoreCT: this.scoreCT,
+      scoreT: this.scoreT,
+      scoreLimit: this.arenaScoreLimit,
+      actors: allActors,
+      timeExpired,
+    });
+    if (!evalRes.matchOver) return;
+
+    this.arenaMatchFinished = true;
+    this.matchOver = true;
+    if (this.mpSession && this.isMpHost) {
+      this.broadcastHostSnapshot();
+    }
+
+    if (evalRes.result === 'WIN') soundManager.play('round_win', 0.85);
+    else if (evalRes.result === 'LOSS') soundManager.play('round_loss', 0.85);
+
+    const creditsEarned = (evalRes.result === 'WIN' ? 320 : 160) + this.playerKills * 12;
+    const xpEarned = (evalRes.result === 'WIN' ? 240 : 130) + this.playerKills * 9;
+    const ratingDelta = computeRatingDelta(evalRes.result, this.playerKills, this.playerDeaths, 0);
+    this.safeExitPointerLock();
+    this.callbacks.onMatchFinish({
+      mode: this.mode,
+      mapId: this.map.id,
+      result: evalRes.result,
+      scoreCT: this.scoreCT,
+      scoreT: this.scoreT,
+      playerTeam: this.playerTeam,
+      kills: this.playerKills,
+      deaths: this.playerDeaths,
+      headshots: this.playerHeadshots,
+      plants: 0,
+      defuses: 0,
+      mvpCount: 0,
+      creditsEarned,
+      xpEarned,
+      ratingDelta,
+    });
+  }
+
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    clearInterval(this.mpHeartbeatId);
+    this.mpRoomUnsub?.();
+    this.netMesh?.dispose();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('mousemove', this.onMouseMove);

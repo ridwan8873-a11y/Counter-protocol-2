@@ -62,6 +62,18 @@ export function loadSettings(): GameSettings {
         typeof parsed.gyroSensitivity === 'number' && Number.isFinite(parsed.gyroSensitivity)
           ? parsed.gyroSensitivity
           : DEFAULT_SETTINGS.gyroSensitivity,
+      networkTickRate:
+        parsed.networkTickRate === 10 ||
+        parsed.networkTickRate === 15 ||
+        parsed.networkTickRate === 20 ||
+        parsed.networkTickRate === 30
+          ? parsed.networkTickRate
+          : DEFAULT_SETTINGS.networkTickRate,
+      backendUrl: typeof parsed.backendUrl === 'string' ? parsed.backendUrl : '',
+      turnUrl: typeof parsed.turnUrl === 'string' ? parsed.turnUrl : '',
+      turnUsername: typeof parsed.turnUsername === 'string' ? parsed.turnUsername : '',
+      turnCredential: typeof parsed.turnCredential === 'string' ? parsed.turnCredential : '',
+      forceTurnRelay: Boolean(parsed.forceTurnRelay),
       crosshair: {
         ...DEFAULT_SETTINGS.crosshair,
         ...(parsed.crosshair ?? {}),

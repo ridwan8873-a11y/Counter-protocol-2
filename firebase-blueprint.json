@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "PlayerProfilePublic": {
+      "title": "PlayerProfilePublic",
+      "description": "Public non-PII multiplayer player profile and presence state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "friendCode": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "rating": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "deaths": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "online": { "type": "boolean" },
+        "currentRoomId": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "friendCode", "rating", "kills", "deaths", "wins", "online", "updatedAt"]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "A verified friend reference stored under a player's friends subcollection.",
+      "type": "object",
+      "properties": {
+        "friendUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["friendUid", "displayName", "addedAt"]
+    },
+    "RateLimitState": {
+      "title": "RateLimitState",
+      "description": "Tracks last room creation timestamp per user to enforce anti-spam rate limiting.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastRoomCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "lastRoomCreatedAt"]
+    },
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "Player-hosted multiplayer room directory entry for public browser, quick match, and private lobbies.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomName": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "roomCode": { "type": "string", "minLength": 6, "maxLength": 10, "pattern": "^[A-Z2-9]+$" },
+        "passwordHash": { "type": "string", "maxLength": 64 },
+        "mode": { "type": "string", "enum": ["tdm", "ffa", "deathmatch", "competitive"] },
+        "mapId": { "type": "string", "enum": ["de_sandstorm", "de_fracture"] },
+        "maxPlayers": { "type": "integer" },
+        "playerCount": { "type": "integer" },
+        "botCount": { "type": "integer" },
+        "botDifficulty": { "type": "string", "enum": ["easy", "normal", "hard", "expert"] },
+        "tickRate": { "type": "integer" },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "hostHeartbeatAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId",
+        "roomName",
+        "hostId",
+        "hostName",
+        "visibility",
+        "roomCode",
+        "passwordHash",
+        "mode",
+        "mapId",
+        "maxPlayers",
+        "playerCount",
+        "botCount",
+        "botDifficulty",
+        "tickRate",
+        "status",
+        "hostHeartbeatAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomCodeLookup": {
+      "title": "RoomCodeLookup",
+      "description": "Direct O(1) lookup document mapping a unique room code to a roomId without exposing private rooms to list queries.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "minLength": 6, "maxLength": 10, "pattern": "^[A-Z2-9]+$" },
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "hasPassword": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "roomId", "hostId", "visibility", "hasPassword", "createdAt"]
+    },
+    "RoomMember": {
+      "title": "RoomMember",
+      "description": "Connected player membership, readiness, team, ping, and transport status in a room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "team": { "type": "string", "enum": ["CT", "T"] },
+        "ready": { "type": "boolean" },
+        "isHost": { "type": "boolean" },
+        "pingMs": { "type": "integer" },
+        "connectionMode": { "type": "string", "enum": ["host", "connecting", "p2p", "relay", "disconnected"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "team", "ready", "isHost", "pingMs", "connectionMode", "joinedAt", "lastSeenAt"]
+    },
+    "WebRtcSignal": {
+      "title": "WebRtcSignal",
+      "description": "Ephemeral WebRTC SDP offer/answer and ICE candidate signaling payload between room members.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["offer", "answer", "ice"] },
+        "payload": { "type": "string", "minLength": 2, "maxLength": 12000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "type", "payload", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/players/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerProfilePublic" },
+      "description": "Public non-PII player profiles and online presence."
+    },
+    "/players/{playerId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendEntry" },
+      "description": "Per-player friend list entries."
+    },
+    "/rateLimits/{userId}": {
+      "schema": { "$ref": "#/entities/RateLimitState" },
+      "description": "Room creation cooldown tracking per authenticated user."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/MultiplayerRoom" },
+      "description": "Active multiplayer rooms for public browser, quick match, and private code lobbies."
+    },
+    "/roomCodes/{roomCode}": {
+      "schema": { "$ref": "#/entities/RoomCodeLookup" },
+      "description": "Direct lookup mapping room codes to roomIds without allowing code enumeration."
+    },
+    "/rooms/{roomId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/RoomMember" },
+      "description": "Room participants, team selection, ready status, ping, and WebRTC mode."
+    },
+    "/rooms/{roomId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/WebRtcSignal" },
+      "description": "Directed WebRTC SDP/ICE signaling messages between room members."
+    }
+  }
+}

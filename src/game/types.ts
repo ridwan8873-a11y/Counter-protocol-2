@@ -1,4 +1,4 @@
-export type GameMode = 'competitive' | 'deathmatch' | 'practice';
+export type GameMode = 'competitive' | 'deathmatch' | 'tdm' | 'ffa' | 'practice';
 export type MapId = 'de_sandstorm' | 'de_fracture';
 export type Difficulty = 'easy' | 'normal' | 'hard' | 'expert';
 export type SurfaceType = 'concrete' | 'sand' | 'metal' | 'wood';
@@ -25,7 +25,7 @@ export type WeaponId =
 export type SkinId = 'default' | 'gold_asiimov' | 'neon_printstream' | 'emerald_jade' | 'carbon_stealth';
 export type WeaponCategory = 'rifle' | 'smg' | 'shotgun' | 'pistol' | 'melee' | 'bomb' | 'utility';
 export type HitZone = 'head' | 'chest' | 'stomach' | 'limb';
-export type LobbyTab = 'play' | 'loadout' | 'events' | 'profile' | 'settings';
+export type LobbyTab = 'play' | 'multiplayer' | 'loadout' | 'events' | 'profile' | 'settings';
 export type AppScreen = 'title' | 'playing' | 'paused' | 'gameover';
 export type RoundPhase = 'freeze' | 'live' | 'bomb_planted' | 'round_end' | 'halftime';
 export type GraphicsQuality = 'low' | 'med';
@@ -164,6 +164,12 @@ export interface GameSettings {
   aimAssist: boolean;
   gyroEnabled: boolean;
   showDevTools: boolean;
+  networkTickRate: 10 | 15 | 20 | 30;
+  backendUrl: string;
+  turnUrl: string;
+  turnUsername: string;
+  turnCredential: string;
+  forceTurnRelay: boolean;
   crosshair: CrosshairSettings;
 }
 
@@ -213,6 +219,9 @@ export interface ScoreboardRow {
   money: number;
   hp: number;
   isPlayer: boolean;
+  isBot?: boolean;
+  isRemotePlayer?: boolean;
+  pingMs?: number;
   hasC4: boolean;
 }
 
@@ -296,6 +305,17 @@ export interface HudSnapshot {
   fps: number;
   drawCalls: number;
   noclip: boolean;
+  networkStatus?: {
+    enabled: boolean;
+    isHost: boolean;
+    roomCode: string;
+    pingMs: number;
+    packetLossPct: number;
+    connectionMode: 'host' | 'connecting' | 'p2p' | 'relay' | 'disconnected';
+    tickRate: number;
+    hostDisconnected: boolean;
+    hostDisconnectReason?: string;
+  };
   matchStats: {
     kills: number;
     deaths: number;

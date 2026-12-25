@@ -1,0 +1,304 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 10 && code.matches('^[A-Z2-9]+$');
+    }
+
+    function isValidPlayer(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'friendCode', 'rating', 'kills', 'deaths', 'wins', 'online', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'friendCode', 'rating', 'kills', 'deaths', 'wins', 'online', 'currentRoomId', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 24
+        && data.friendCode is string && data.friendCode.size() >= 6 && data.friendCode.size() <= 12 && data.friendCode.matches('^[A-Z0-9]+$')
+        && data.rating is int && data.rating >= 0 && data.rating <= 10000
+        && data.kills is int && data.kills >= 0 && data.kills <= 1000000
+        && data.deaths is int && data.deaths >= 0 && data.deaths <= 1000000
+        && data.wins is int && data.wins >= 0 && data.wins <= 1000000
+        && data.online is bool
+        && (!('currentRoomId' in data) || data.currentRoomId == null || (data.currentRoomId is string && data.currentRoomId.size() <= 64))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFriend(data) {
+      return data.keys().hasAll(['friendUid', 'displayName', 'addedAt'])
+        && data.keys().hasOnly(['friendUid', 'displayName', 'addedAt'])
+        && isValidId(data.friendUid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 24
+        && data.addedAt == request.time;
+    }
+
+    function isValidRateLimit(data) {
+      return data.keys().hasAll(['uid', 'lastRoomCreatedAt'])
+        && data.keys().hasOnly(['uid', 'lastRoomCreatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.lastRoomCreatedAt == request.time;
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'roomId', 'roomName', 'hostId', 'hostName', 'visibility', 'roomCode',
+          'passwordHash', 'mode', 'mapId', 'maxPlayers', 'playerCount', 'botCount',
+          'botDifficulty', 'tickRate', 'status', 'hostHeartbeatAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'roomName', 'hostId', 'hostName', 'visibility', 'roomCode',
+          'passwordHash', 'mode', 'mapId', 'maxPlayers', 'playerCount', 'botCount',
+          'botDifficulty', 'tickRate', 'status', 'hostHeartbeatAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.roomId) && data.roomId == roomId && data.roomId.size() >= 4 && data.roomId.size() <= 64
+        && data.roomName is string && data.roomName.size() >= 2 && data.roomName.size() <= 40
+        && isValidId(data.hostId)
+        && data.hostName is string && data.hostName.size() >= 2 && data.hostName.size() <= 24
+        && data.visibility in ['public', 'private']
+        && isValidRoomCode(data.roomCode)
+        && data.passwordHash is string && data.passwordHash.size() <= 64
+        && data.mode in ['tdm', 'ffa', 'deathmatch', 'competitive']
+        && data.mapId in ['de_sandstorm', 'de_fracture']
+        && data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 10
+        && data.playerCount is int && data.playerCount >= 0 && data.playerCount <= data.maxPlayers
+        && data.botCount is int && data.botCount >= 0 && data.botCount <= 9
+        && data.botDifficulty in ['easy', 'normal', 'hard', 'expert']
+        && data.tickRate is int && data.tickRate in [10, 15, 20, 30]
+        && data.status in ['waiting', 'playing', 'finished']
+        && data.hostHeartbeatAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoomCodeDoc(data, roomCode) {
+      return data.keys().hasAll(['roomCode', 'roomId', 'hostId', 'visibility', 'hasPassword', 'createdAt'])
+        && data.keys().hasOnly(['roomCode', 'roomId', 'hostId', 'visibility', 'hasPassword', 'createdAt'])
+        && isValidRoomCode(data.roomCode) && data.roomCode == roomCode
+        && isValidId(data.roomId) && data.roomId.size() >= 4 && data.roomId.size() <= 64
+        && isValidId(data.hostId) && data.hostId == request.auth.uid
+        && data.visibility in ['public', 'private']
+        && data.hasPassword is bool
+        && data.createdAt == request.time;
+    }
+
+    function isValidMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'team', 'ready', 'isHost', 'pingMs', 'connectionMode', 'joinedAt', 'lastSeenAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'team', 'ready', 'isHost', 'pingMs', 'connectionMode', 'joinedAt', 'lastSeenAt'])
+        && isValidId(data.uid) && data.uid == memberUid
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 24
+        && data.team in ['CT', 'T']
+        && data.ready is bool
+        && data.isHost is bool
+        && data.pingMs is int && data.pingMs >= 0 && data.pingMs <= 9999
+        && data.connectionMode in ['host', 'connecting', 'p2p', 'relay', 'disconnected']
+        && data.joinedAt is timestamp
+        && data.lastSeenAt == request.time;
+    }
+
+    function isValidSignal(data) {
+      return data.keys().hasAll(['fromUid', 'toUid', 'type', 'payload', 'createdAt'])
+        && data.keys().hasOnly(['fromUid', 'toUid', 'type', 'payload', 'createdAt'])
+        && isValidId(data.fromUid) && data.fromUid == request.auth.uid
+        && isValidId(data.toUid) && data.toUid != data.fromUid
+        && data.type in ['offer', 'answer', 'ice']
+        && data.payload is string && data.payload.size() >= 2 && data.payload.size() <= 12000
+        && data.createdAt == request.time;
+    }
+
+    match /players/{playerId} {
+      allow get: if isVerifiedUser() && isValidId(playerId);
+      allow list: if isVerifiedUser() && resource.data.online is bool;
+      allow create: if isOwner(playerId) && isValidId(playerId) && isValidPlayer(incoming());
+      allow update: if isOwner(playerId)
+        && isValidId(playerId)
+        && isValidPlayer(incoming())
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'friendCode', 'rating', 'kills', 'deaths', 'wins', 'online', 'currentRoomId', 'updatedAt']);
+      allow delete: if isOwner(playerId) && isValidId(playerId);
+
+      match /friends/{friendUid} {
+        allow get: if isOwner(playerId) && isValidId(friendUid);
+        allow list: if isOwner(playerId) && resource.data.friendUid is string;
+        allow create: if isOwner(playerId)
+          && isValidId(friendUid)
+          && isValidFriend(incoming())
+          && incoming().friendUid == friendUid
+          && exists(/databases/$(database)/documents/players/$(friendUid));
+        allow delete: if isOwner(playerId) && isValidId(friendUid);
+      }
+    }
+
+    match /rateLimits/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) && isValidRateLimit(incoming());
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidRateLimit(incoming())
+        && incoming().uid == existing().uid
+        && request.time >= existing().lastRoomCreatedAt + duration.value(10, 's')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastRoomCreatedAt']);
+    }
+
+    match /roomCodes/{roomCode} {
+      allow get: if isVerifiedUser() && isValidRoomCode(roomCode);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && isValidRoomCodeDoc(incoming(), roomCode)
+        && existsAfter(/databases/$(database)/documents/rooms/$(incoming().roomId));
+      allow delete: if isVerifiedUser()
+        && isValidRoomCode(roomCode)
+        && existing().hostId == request.auth.uid;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isVerifiedUser() && isValidId(roomId);
+      allow list: if isVerifiedUser()
+        && resource.data.visibility == 'public'
+        && resource.data.status in ['waiting', 'playing'];
+
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().hostId == request.auth.uid
+        && incoming().status == 'waiting'
+        && incoming().playerCount == 1
+        && incoming().createdAt == request.time
+        && incoming().hostHeartbeatAt == request.time
+        && existsAfter(/databases/$(database)/documents/roomCodes/$(incoming().roomCode))
+        && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/rateLimits/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/rateLimits/$(request.auth.uid)).data.lastRoomCreatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && existing().status != 'finished'
+        && isValidRoom(incoming(), roomId)
+        && incoming().roomId == existing().roomId
+        && incoming().hostId == existing().hostId
+        && incoming().roomCode == existing().roomCode
+        && incoming().visibility == existing().visibility
+        && incoming().passwordHash == existing().passwordHash
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Host controls settings, match status, player count, and heartbeat
+          (
+            existing().hostId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'roomName', 'mode', 'mapId', 'maxPlayers', 'playerCount',
+              'botCount', 'botDifficulty', 'tickRate', 'status', 'hostHeartbeatAt', 'updatedAt'
+            ])
+          )
+          ||
+          // Joining or leaving member updates playerCount atomically with member doc
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'updatedAt'])
+            && (
+              (incoming().playerCount == existing().playerCount + 1
+                && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid)))
+              ||
+              (incoming().playerCount == existing().playerCount - 1
+                && !existsAfter(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid)))
+            )
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(roomId)
+        && existing().hostId == request.auth.uid;
+
+      match /members/{memberUid} {
+        allow get: if isVerifiedUser() && isValidId(roomId) && isValidId(memberUid);
+        allow list: if isVerifiedUser()
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && resource.data.uid is string;
+
+        allow create: if isOwner(memberUid)
+          && isValidId(roomId)
+          && isValidId(memberUid)
+          && isValidMember(incoming(), memberUid)
+          && incoming().joinedAt == request.time
+          && (
+            exists(/databases/$(database)/documents/rooms/$(roomId))
+            || existsAfter(/databases/$(database)/documents/rooms/$(roomId))
+          )
+          && incoming().isHost == (getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid);
+
+        allow update: if isOwner(memberUid)
+          && isValidId(roomId)
+          && isValidId(memberUid)
+          && isValidMember(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().isHost == existing().isHost
+          && incoming().joinedAt == existing().joinedAt
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'team', 'ready', 'pingMs', 'connectionMode', 'lastSeenAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(memberUid)
+          && (
+            request.auth.uid == memberUid
+            || get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid
+          );
+      }
+
+      match /signals/{signalId} {
+        allow get: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(signalId)
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid)
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid));
+
+        allow list: if isVerifiedUser()
+          && resource.data.toUid == request.auth.uid
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid));
+
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(signalId)
+          && isValidSignal(incoming())
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid))
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(incoming().toUid));
+
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(signalId)
+          && (
+            existing().toUid == request.auth.uid
+            || existing().fromUid == request.auth.uid
+            || get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid
+          );
+      }
+    }
+  }
+}

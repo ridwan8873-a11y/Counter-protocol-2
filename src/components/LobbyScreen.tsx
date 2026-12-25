@@ -31,6 +31,7 @@ import {
   type CaseDrop,
 } from '../game/rules';
 import { SOUND_PACK_KEYS, soundManager } from '../game/SoundPackManager';
+import type { ActiveMultiplayerSession } from '../game/net/netTypes';
 import type {
   Difficulty,
   GameMode,
@@ -43,6 +44,7 @@ import type {
   Team,
   WeaponId,
 } from '../game/types';
+import { MultiplayerPanel } from './MultiplayerPanel';
 
 interface LobbyScreenProps {
   tab: LobbyTab;
@@ -59,6 +61,7 @@ interface LobbyScreenProps {
   settings: GameSettings;
   onSettingsChange: (s: GameSettings) => void;
   onStartMatch: () => void;
+  onLaunchMultiplayerMatch: (session: ActiveMultiplayerSession) => void;
   showcaseWeapon: WeaponId;
   onShowcaseWeaponChange: (w: WeaponId) => void;
   onInspectSpin: () => void;
@@ -85,6 +88,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   settings,
   onSettingsChange,
   onStartMatch,
+  onLaunchMultiplayerMatch,
   showcaseWeapon,
   onShowcaseWeaponChange,
   onInspectSpin,
@@ -183,6 +187,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
   const tabs: { id: LobbyTab; label: string }[] = [
     { id: 'play', label: 'PLAY' },
+    { id: 'multiplayer', label: 'MULTIPLAYER' },
     { id: 'loadout', label: 'LOADOUT' },
     { id: 'events', label: 'EVENTS' },
     { id: 'profile', label: 'PROFILE' },
@@ -199,7 +204,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
   const cycleMode = () => {
     soundManager.play('ui_click', 0.45);
-    const order: GameMode[] = ['competitive', 'deathmatch', 'practice'];
+    const order: GameMode[] = ['competitive', 'tdm', 'ffa', 'deathmatch', 'practice'];
     onModeChange(order[(order.indexOf(mode) + 1) % order.length]);
   };
   const cycleMap = () => {
@@ -217,7 +222,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     onTeamChange(preferredTeam === 'CT' ? 'T' : 'CT');
   };
   const modeLabel =
-    mode === 'competitive' ? '5v5 BOMB DEFUSAL' : mode === 'deathmatch' ? 'DEATHMATCH' : 'PRACTICE RANGE';
+    mode === 'competitive'
+      ? '5v5 BOMB DEFUSAL'
+      : mode === 'tdm'
+        ? 'TEAM DEATHMATCH'
+        : mode === 'ffa'
+          ? 'FREE FOR ALL'
+          : mode === 'deathmatch'
+            ? 'DEATHMATCH'
+            : 'PRACTICE RANGE';
 
   const quickSlots: { id: string; weaponId: WeaponId; label: string; icon: React.ReactNode }[] = [
     {
@@ -365,7 +378,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <div className="h-full flex flex-col justify-between px-3 pt-2 pb-2 sm:px-5 sm:py-3">
             {/* Top-left subtle match status line */}
             <div className="text-[10px] sm:text-[11px] font-mono-tech tracking-[0.14em] text-slate-100/90 uppercase drop-shadow pointer-events-none">
-              {mode === 'competitive' ? 'COMPETITIVE 5V5' : mode === 'deathmatch' ? 'DEATHMATCH' : 'PRACTICE RANGE'}
+              {modeLabel}
               <span className="mx-1.5 text-slate-300/60">•</span>
               {mapId === 'de_sandstorm' ? 'DE_SANDSTORM' : 'DE_FRACTURE'}
               <span className="mx-1.5 text-slate-300/60">•</span>
@@ -539,6 +552,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {tab === 'multiplayer' && (
+          <MultiplayerPanel
+            profile={profile}
+            settings={settings}
+            onSettingsChange={onSettingsChange}
+            defaultMode={mode}
+            defaultMapId={mapId}
+            defaultDifficulty={difficulty}
+            onLaunchMultiplayerMatch={onLaunchMultiplayerMatch}
+            onBackToOffline={() => onTabChange('play')}
+          />
         )}
 
         {tab === 'loadout' && (
@@ -1111,6 +1137,36 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
                   {isFullscreen ? 'Keluar Fullscreen' : 'Mode Fullscreen Landscape'}
                 </button>
+
+                {/* Multiplayer Network Tick Rate & TURN Relay shortcut */}
+                <div className="pt-3 mt-1 border-t border-white/10 flex flex-col gap-2 text-xs text-slate-300">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white uppercase">Network Tick Rate (Online)</span>
+                    <button
+                      type="button"
+                      onClick={() => onTabChange('multiplayer')}
+                      className="text-[10px] font-mono-tech text-[#F5B700] uppercase cursor-pointer"
+                    >
+                      Buka TURN Config →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {([10, 15, 20, 30] as const).map((hz) => (
+                      <button
+                        key={hz}
+                        type="button"
+                        onClick={() => onSettingsChange({ ...settings, networkTickRate: hz })}
+                        className={`py-1.5 font-mono-tech font-bold border cursor-pointer ${
+                          settings.networkTickRate === hz
+                            ? 'bg-[#F5B700]/15 border-[#F5B700] text-[#F5B700]'
+                            : 'bg-[#0B0E14] border-white/10 text-slate-400'
+                        }`}
+                      >
+                        {hz}Hz
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 {/* Crosshair Customizer */}
                 <div className="pt-3 mt-1 border-t border-white/10 flex flex-col gap-3">

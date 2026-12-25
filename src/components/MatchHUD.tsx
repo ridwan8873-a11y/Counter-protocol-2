@@ -565,6 +565,36 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
                 <span className="text-[#F5B700] tabular-nums">{aliveT} ALIVE</span>
               </div>
             )}
+            {(hud.mode === 'tdm' || hud.mode === 'ffa') && (
+              <div className="px-2 py-0.5 bg-[#0B0E14]/80 border border-white/10 text-[9px] font-mono-tech text-slate-300 uppercase leading-none">
+                {hud.mode === 'ffa' ? 'FREE FOR ALL · TOP 25' : 'TEAM DEATHMATCH · FIRST TO 30'}
+              </div>
+            )}
+            {hud.networkStatus?.enabled && (
+              <div className="flex items-center gap-2 px-2 py-0.5 bg-[#0B0E14]/88 border border-white/15 text-[9px] font-mono-tech leading-none">
+                <span className="text-slate-300 tabular-nums">PING {hud.networkStatus.pingMs}ms</span>
+                <span className="text-white/20">·</span>
+                <span
+                  className={
+                    hud.networkStatus.connectionMode === 'relay'
+                      ? 'text-amber-300 font-bold'
+                      : hud.networkStatus.connectionMode === 'p2p' || hud.networkStatus.connectionMode === 'host'
+                        ? 'text-emerald-400 font-bold'
+                        : hud.networkStatus.connectionMode === 'disconnected'
+                          ? 'text-rose-400 font-bold'
+                          : 'text-sky-300'
+                  }
+                >
+                  {hud.networkStatus.connectionMode === 'relay'
+                    ? 'TURN RELAY'
+                    : hud.networkStatus.connectionMode.toUpperCase()}
+                </span>
+                <span className="text-white/20">·</span>
+                <span className="text-slate-400 tabular-nums">LOSS {hud.networkStatus.packetLossPct}%</span>
+                <span className="text-white/20">·</span>
+                <span className="text-[#F5B700] tabular-nums">{hud.networkStatus.tickRate}Hz</span>
+              </div>
+            )}
           </div>
 
           {/* Kill Feed (Top-Right right beneath buttons, shifts lower only when DEV panel is enabled) */}
@@ -777,36 +807,75 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
           <div className="w-full max-w-2xl border border-white/15 bg-[#121722] p-4">
             <div className="flex justify-between items-center mb-3 pb-2 border-b border-white/10">
               <span className="font-display text-xl font-bold text-white uppercase">
-                {hud.mapId} · {hud.mode}
+                {hud.mapId} · {hud.mode.toUpperCase()}
+                {hud.networkStatus?.enabled ? ` · ROOM ${hud.networkStatus.roomCode}` : ''}
               </span>
               <span className="font-mono-tech text-sm text-[#F5B700]">
-                CT {hud.scoreCT} : {hud.scoreT} T
+                {hud.mode === 'ffa' ? 'FREE FOR ALL' : `CT ${hud.scoreCT} : ${hud.scoreT} T`}
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-4 text-xs font-mono-tech">
-              {(['CT', 'T'] as const).map((tm) => (
-                <div key={tm}>
-                  <div className={`font-bold mb-1.5 ${tm === 'CT' ? 'text-sky-300' : 'text-[#F5B700]'}`}>
-                    {tm === 'CT' ? 'COUNTER-TERRORISTS' : 'TERRORISTS'}
+            {hud.mode === 'ffa' ? (
+              <div className="flex flex-col gap-1 text-xs font-mono-tech">
+                {[...hud.scoreboard]
+                  .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
+                  .map((r, idx) => (
+                    <div
+                      key={r.id}
+                      className={`flex items-center justify-between px-2.5 py-1.5 border ${
+                        r.isPlayer ? 'border-[#F5B700] bg-[#F5B700]/10 text-white' : 'border-white/5 bg-[#0B0E14] text-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-slate-500 w-5">#{idx + 1}</span>
+                        <span className="truncate">{r.name}</span>
+                        {r.isBot ? (
+                          <span className="px-1 py-0.5 bg-slate-800 text-[9px] text-slate-400 border border-white/10">BOT</span>
+                        ) : (
+                          <span className="px-1 py-0.5 bg-emerald-950/60 text-[9px] text-emerald-300 border border-emerald-500/30">
+                            LIVE {r.pingMs !== undefined ? `${r.pingMs}ms` : ''}
+                          </span>
+                        )}
+                      </div>
+                      <span className="tabular-nums">{r.kills}/{r.deaths}</span>
+                    </div>
+                  ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-4 text-xs font-mono-tech">
+                {(['CT', 'T'] as const).map((tm) => (
+                  <div key={tm}>
+                    <div className={`font-bold mb-1.5 ${tm === 'CT' ? 'text-sky-300' : 'text-[#F5B700]'}`}>
+                      {tm === 'CT' ? 'COUNTER-TERRORISTS' : 'TERRORISTS'}
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {hud.scoreboard
+                        .filter((r) => r.team === tm)
+                        .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
+                        .map((r) => (
+                          <div
+                            key={r.id}
+                            className={`flex items-center justify-between gap-2 px-2 py-1 border ${
+                              r.isPlayer ? 'border-[#F5B700] bg-[#F5B700]/10 text-white' : 'border-white/5 bg-[#0B0E14] text-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{r.name} {!r.alive ? '(DEAD)' : ''}</span>
+                              {r.isBot ? (
+                                <span className="px-1 bg-slate-800 text-[8px] text-slate-400">BOT</span>
+                              ) : (
+                                <span className="px-1 bg-emerald-950/60 text-[8px] text-emerald-300">
+                                  {r.pingMs !== undefined ? `${r.pingMs}ms` : 'LIVE'}
+                                </span>
+                              )}
+                            </div>
+                            <span className="tabular-nums shrink-0">{r.kills}/{r.deaths}</span>
+                          </div>
+                        ))}
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-1">
-                    {hud.scoreboard
-                      .filter((r) => r.team === tm)
-                      .map((r) => (
-                        <div
-                          key={r.id}
-                          className={`flex justify-between px-2 py-1 border ${
-                            r.isPlayer ? 'border-[#F5B700] bg-[#F5B700]/10 text-white' : 'border-white/5 bg-[#0B0E14] text-slate-300'
-                          }`}
-                        >
-                          <span>{r.name} {!r.alive ? '(DEAD)' : ''}</span>
-                          <span>{r.kills}/{r.deaths}</span>
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -920,19 +989,21 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
               >
                 Lanjutkan Match
               </button>
-              <button
-                type="button"
-                onClick={onRestartMatch}
-                className="py-2 bg-[#0B0E14] border border-white/15 text-slate-200 hover:border-[#F5B700] font-display text-base font-bold uppercase tracking-wider cursor-pointer"
-              >
-                Restart Match
-              </button>
+              {!hud.networkStatus?.enabled && (
+                <button
+                  type="button"
+                  onClick={onRestartMatch}
+                  className="py-2 bg-[#0B0E14] border border-white/15 text-slate-200 hover:border-[#F5B700] font-display text-base font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Restart Match
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onExitToLobby}
                 className="py-2 bg-[#0B0E14] border border-white/15 text-slate-300 hover:border-rose-400 font-display text-base font-bold uppercase tracking-wider cursor-pointer"
               >
-                Kembali ke Lobby
+                {hud.networkStatus?.enabled ? 'Keluar Room / Lobby' : 'Kembali ke Lobby'}
               </button>
             </div>
           </div>
@@ -1071,37 +1142,59 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
                 </div>
               </div>
 
-              {/* Final 10-Player Scoreboard */}
-              <div className="grid grid-cols-2 gap-3 text-left text-[11px] font-mono-tech mb-4">
-                {(['CT', 'T'] as const).map((tm) => (
-                  <div key={tm} className="bg-[#0B0E14] border border-white/10 p-2">
-                    <div className={`font-bold mb-1 ${tm === 'CT' ? 'text-sky-300' : 'text-[#F5B700]'}`}>
-                      {tm === 'CT' ? 'CT TEAM' : 'T TEAM'}
+              {/* Final Scoreboard */}
+              {hud.mode === 'ffa' ? (
+                <div className="bg-[#0B0E14] border border-white/10 p-2 text-left text-[11px] font-mono-tech mb-4">
+                  {[...hud.scoreboard]
+                    .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
+                    .map((r) => (
+                      <div
+                        key={r.id}
+                        className={`flex justify-between py-0.5 ${r.isPlayer ? 'text-[#F5B700] font-bold' : 'text-slate-300'}`}
+                      >
+                        <span className="truncate">
+                          {r.name} {r.isBot ? '[BOT]' : '[LIVE]'}
+                        </span>
+                        <span className="tabular-nums">{r.kills}/{r.deaths}</span>
+                      </div>
+                    ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3 text-left text-[11px] font-mono-tech mb-4">
+                  {(['CT', 'T'] as const).map((tm) => (
+                    <div key={tm} className="bg-[#0B0E14] border border-white/10 p-2">
+                      <div className={`font-bold mb-1 ${tm === 'CT' ? 'text-sky-300' : 'text-[#F5B700]'}`}>
+                        {tm === 'CT' ? 'CT TEAM' : 'T TEAM'}
+                      </div>
+                      {[...hud.scoreboard]
+                        .filter((r) => r.team === tm)
+                        .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
+                        .map((r) => (
+                          <div
+                            key={r.id}
+                            className={`flex justify-between py-0.5 ${r.isPlayer ? 'text-[#F5B700] font-bold' : 'text-slate-300'}`}
+                          >
+                            <span className="truncate">
+                              {r.name} {r.isBot ? '[BOT]' : ''}
+                            </span>
+                            <span className="tabular-nums">{r.kills}/{r.deaths}</span>
+                          </div>
+                        ))}
                     </div>
-                    {[...hud.scoreboard]
-                      .filter((r) => r.team === tm)
-                      .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
-                      .map((r) => (
-                        <div
-                          key={r.id}
-                          className={`flex justify-between py-0.5 ${r.isPlayer ? 'text-[#F5B700] font-bold' : 'text-slate-300'}`}
-                        >
-                          <span className="truncate">{r.name}</span>
-                          <span className="tabular-nums">{r.kills}/{r.deaths}</span>
-                        </div>
-                      ))}
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={onRestartMatch}
-                  className="py-3 bg-[#F5B700] text-[#0B0E14] font-display text-xl font-extrabold uppercase tracking-wider cursor-pointer"
-                >
-                  Main Lagi
-                </button>
+              <div className={`grid gap-2.5 ${hud.networkStatus?.enabled ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                {!hud.networkStatus?.enabled && (
+                  <button
+                    type="button"
+                    onClick={onRestartMatch}
+                    className="py-3 bg-[#F5B700] text-[#0B0E14] font-display text-xl font-extrabold uppercase tracking-wider cursor-pointer"
+                  >
+                    Main Lagi
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onExitToLobby}
@@ -1114,6 +1207,34 @@ export const MatchHUD: React.FC<MatchHUDProps> = ({
           </div>
         );
       })()}
+
+      {/* Host Disconnect Detection Modal (never claims unsupported host migration) */}
+      {hud.networkStatus?.hostDisconnected && hud.screen !== 'gameover' && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 pointer-events-auto"
+          style={{ background: 'rgba(11, 14, 20, 0.92)' }}
+        >
+          <div className="w-full max-w-md border border-rose-500 bg-[#121722] p-6 text-center flex flex-col gap-3">
+            <div className="text-xs font-mono-tech text-rose-400 uppercase tracking-widest">
+              KONEKSI MULTIPLAYER TERPUTUS
+            </div>
+            <h2 className="font-display text-3xl font-extrabold text-white uppercase">
+              HOST TERPUTUS
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {hud.networkStatus.hostDisconnectReason ||
+                'Host pertandingan terputus atau menutup room. Pertandingan dihentikan dengan aman karena host migration belum diaktifkan.'}
+            </p>
+            <button
+              type="button"
+              onClick={onExitToLobby}
+              className="mt-2 py-3 bg-[#F5B700] text-[#0B0E14] font-display text-xl font-extrabold uppercase tracking-wider cursor-pointer"
+            >
+              Kembali ke Lobby
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

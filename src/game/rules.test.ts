@@ -30,7 +30,10 @@ import {
   resolveFloorHeight,
   rollWeaponCase,
   sampleSprayPattern,
+  validateShotFireRate,
+  evaluateArenaWinner,
 } from './rules';
+import { buildIceConfig, parseTurnUrls } from './net/iceConfig';
 
 test('AK-47 headshot against helmet is a 1-tap kill at close range', () => {
   const res = calculateWeaponDamage({
@@ -361,4 +364,91 @@ test('Phase 3 getFxCaps enforces tighter FX budgets on low graphics for mobile p
   assert.ok(low.maxTracers > 0 && low.maxTracers <= med.maxTracers);
   assert.ok(low.particleScale > 0 && low.particleScale <= med.particleScale);
 });
+
+test('Host-authoritative validateShotFireRate blocks rapid-fire exploits while allowing slight jitter', () => {
+  // AK-47 fires at 10 shots/sec -> 100ms nominal, 78ms min interval
+  assert.equal(validateShotFireRate(0, 1000, 10), true);
+  assert.equal(validateShotFireRate(1000, 1020, 10), false);
+  assert.equal(validateShotFireRate(1000, 1085, 10), true);
+  assert.equal(validateShotFireRate(1000, 2000, 0), false);
+});
+
+test('evaluateArenaWinner handles TDM score cap, FFA leaderboard leader, and tie expiration', () => {
+  const tdmWin = evaluateArenaWinner({
+    mode: 'tdm',
+    playerId: 'local',
+    playerTeam: 'CT',
+    playerKills: 14,
+    scoreCT: 30,
+    scoreT: 22,
+    scoreLimit: 30,
+    actors: [],
+    timeExpired: false,
+  });
+  assert.equal(tdmWin.matchOver, true);
+  assert.equal(tdmWin.result, 'WIN');
+
+  const ffaLoss = evaluateArenaWinner({
+    mode: 'ffa',
+    playerId: 'local',
+    playerTeam: 'CT',
+    playerKills: 18,
+    scoreCT: 0,
+    scoreT: 0,
+    scoreLimit: 25,
+    actors: [
+      { id: 'remote1', name: 'Rival', team: 'T', kills: 25, deaths: 8 },
+      { id: 'local', name: 'You', team: 'CT', kills: 18, deaths: 10 },
+    ],
+    timeExpired: false,
+  });
+  assert.equal(ffaLoss.matchOver, true);
+  assert.equal(ffaLoss.result, 'LOSS');
+  assert.equal(ffaLoss.winnerLabel, 'Rival');
+
+  const ffaDraw = evaluateArenaWinner({
+    mode: 'ffa',
+    playerId: 'local',
+    playerTeam: 'CT',
+    playerKills: 12,
+    scoreCT: 0,
+    scoreT: 0,
+    scoreLimit: 25,
+    actors: [
+      { id: 'local', name: 'You', team: 'CT', kills: 12, deaths: 4 },
+      { id: 'bot1', name: '[BOT] Alpha', team: 'T', kills: 12, deaths: 6 },
+    ],
+    timeExpired: true,
+  });
+  assert.equal(ffaDraw.matchOver, true);
+  assert.equal(ffaDraw.result, 'DRAW');
+});
+
+test('parseTurnUrls and buildIceConfig wire STUN defaults and TURN relay fallback safely', () => {
+  assert.deepEqual(
+    parseTurnUrls('turn:relay.example.com:3478, https://invalid, turns:relay.example.com:5349'),
+    ['turn:relay.example.com:3478', 'turns:relay.example.com:5349']
+  );
+
+  const stunOnly = buildIceConfig({
+    turnUrl: '',
+    turnUsername: '',
+    turnCredential: '',
+    forceTurnRelay: true,
+  });
+  assert.equal(stunOnly.hasTurnServer, false);
+  assert.equal(stunOnly.iceTransportPolicy, 'all');
+  assert.ok(stunOnly.iceServers.length >= 2);
+
+  const withTurnRelay = buildIceConfig({
+    turnUrl: 'turn:turn.example.com:3478,turns:turn.example.com:5349',
+    turnUsername: 'cp2user',
+    turnCredential: 'secret',
+    forceTurnRelay: true,
+  });
+  assert.equal(withTurnRelay.hasTurnServer, true);
+  assert.equal(withTurnRelay.iceTransportPolicy, 'relay');
+  assert.equal(withTurnRelay.turnUrls.length, 2);
+});
+
 

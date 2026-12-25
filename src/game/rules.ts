@@ -786,7 +786,7 @@ export function findWaypointPath(
     }
     for (const nextId of neighbors) {
       if (visited.has(nextId) || !byId.has(nextId)) continue;
-      const stepCost = 1 + (randomize ? rng() * 1.65 : 0) + (penaltyIds?.has(nextId) ? 3.5 : 0);
+      const stepCost = 1 + (randomize ? rng() * 3.2 : 0) + (penaltyIds?.has(nextId) ? 3.5 : 0);
       const nextDist = bestDist + stepCost;
       if (nextDist < (dist.get(nextId) ?? Infinity)) {
         dist.set(nextId, nextDist);
@@ -824,3 +824,77 @@ export function getFxCaps(graphics: GraphicsQuality): FxCaps {
     particleScale: 1,
   };
 }
+
+/**
+ * Host-authoritative fire rate validator: permits mild network arrival jitter (22%)
+ * while blocking impossible rapid-fire client packets.
+ */
+export function validateShotFireRate(
+  lastShotMs: number,
+  nowMs: number,
+  fireRatePerSec: number
+): boolean {
+  if (fireRatePerSec <= 0) return false;
+  if (lastShotMs <= 0) return true;
+  const minIntervalMs = (1000 / fireRatePerSec) * 0.78;
+  return nowMs - lastShotMs >= minIntervalMs;
+}
+
+export interface ArenaEvalInput {
+  mode: 'tdm' | 'ffa' | 'deathmatch';
+  playerId: string;
+  playerTeam: Team;
+  playerKills: number;
+  scoreCT: number;
+  scoreT: number;
+  scoreLimit: number;
+  actors: { id: string; name: string; team: Team; kills: number; deaths: number }[];
+  timeExpired: boolean;
+}
+
+export interface ArenaEvalResult {
+  matchOver: boolean;
+  result: 'WIN' | 'LOSS' | 'DRAW';
+  winnerLabel: string;
+}
+
+export function evaluateArenaWinner(input: ArenaEvalInput): ArenaEvalResult {
+  const { mode, playerId, playerTeam, playerKills, scoreCT, scoreT, scoreLimit, actors, timeExpired } = input;
+  if (mode === 'ffa' || mode === 'deathmatch') {
+    const sorted = [...actors].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    const leader = sorted[0];
+    const reachedLimit = leader ? leader.kills >= scoreLimit : false;
+    const matchOver = reachedLimit || timeExpired;
+    if (!matchOver) {
+      return { matchOver: false, result: 'DRAW', winnerLabel: '' };
+    }
+    const maxKills = leader?.kills ?? playerKills;
+    const coLeaders = sorted.filter((a) => a.kills === maxKills);
+    if (coLeaders.length > 1 && coLeaders.some((a) => a.id === playerId)) {
+      return { matchOver: true, result: 'DRAW', winnerLabel: 'TIE' };
+    }
+    const won = leader ? leader.id === playerId : false;
+    return {
+      matchOver: true,
+      result: won ? 'WIN' : 'LOSS',
+      winnerLabel: leader?.name ?? 'LEADER',
+    };
+  }
+
+  // Team Deathmatch (TDM)
+  const reachedLimit = scoreCT >= scoreLimit || scoreT >= scoreLimit;
+  const matchOver = reachedLimit || timeExpired;
+  if (!matchOver) {
+    return { matchOver: false, result: 'DRAW', winnerLabel: '' };
+  }
+  if (scoreCT === scoreT) {
+    return { matchOver: true, result: 'DRAW', winnerLabel: 'DRAW' };
+  }
+  const winTeam: Team = scoreCT > scoreT ? 'CT' : 'T';
+  return {
+    matchOver: true,
+    result: winTeam === playerTeam ? 'WIN' : 'LOSS',
+    winnerLabel: winTeam === 'CT' ? 'COUNTER-TERRORISTS' : 'TERRORISTS',
+  };
+}
+

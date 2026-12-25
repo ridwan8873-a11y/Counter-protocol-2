@@ -3,9 +3,22 @@ import path from 'node:path';
 
 const resDir = path.resolve('android/app/src/main/res');
 const manifestPath = path.resolve('android/app/src/main/AndroidManifest.xml');
+const appBuildGradlePath = path.resolve('android/app/build.gradle');
 
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
+
+  // Ensure INTERNET and ACCESS_NETWORK_STATE permissions are explicitly declared for Firebase + WebRTC
+  const requiredPermissions = [
+    '<uses-permission android:name="android.permission.INTERNET" />',
+    '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+  ];
+  for (const permTag of requiredPermissions) {
+    const permNameMatch = permTag.match(/android:name="([^"]+)"/);
+    if (permNameMatch && !manifest.includes(permNameMatch[1])) {
+      manifest = manifest.replace(/(<manifest\b[^>]*>)/, `$1\n    ${permTag}`);
+    }
+  }
 
   // Lock gameplay to landscape on Android phones while supporting flipping left/right
   if (!manifest.includes('android:screenOrientation=')) {
@@ -29,7 +42,30 @@ if (fs.existsSync(manifestPath)) {
   }
 
   fs.writeFileSync(manifestPath, manifest, 'utf8');
-  console.log('Updated AndroidManifest.xml (sensorLandscape + hardwareAccelerated)');
+  console.log('Updated AndroidManifest.xml (INTERNET, ACCESS_NETWORK_STATE, sensorLandscape, hardwareAccelerated)');
+}
+
+// Configure Android Release APK signing from CI environment variables when present
+if (fs.existsSync(appBuildGradlePath) && process.env.RELEASE_STORE_FILE) {
+  let gradle = fs.readFileSync(appBuildGradlePath, 'utf8');
+  if (!gradle.includes('signingConfigs')) {
+    const signingBlock = `
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("RELEASE_STORE_FILE"))
+            storePassword System.getenv("RELEASE_STORE_PASSWORD")
+            keyAlias System.getenv("RELEASE_KEY_ALIAS")
+            keyPassword System.getenv("RELEASE_KEY_PASSWORD")
+        }
+    }`;
+    gradle = gradle.replace(/(buildTypes\s*\{)/, `${signingBlock}\n    $1`);
+    gradle = gradle.replace(
+      /(release\s*\{)/,
+      '$1\n            signingConfig signingConfigs.release'
+    );
+    fs.writeFileSync(appBuildGradlePath, gradle, 'utf8');
+    console.log('Configured Android Release signingConfigs in app/build.gradle');
+  }
 }
 
 // Match adaptive icon background color to game dark theme (#0B0E14)

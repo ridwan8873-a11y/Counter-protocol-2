@@ -3,6 +3,8 @@ import { Smartphone } from 'lucide-react';
 import { CASE_COST, EVENT_TIERS, MISSIONS, SKINS } from './game/data';
 import { GameEngine } from './game/GameEngine';
 import { LobbyEngine } from './game/LobbyEngine';
+import type { ActiveMultiplayerSession } from './game/net/netTypes';
+import { closeRoomAsHost, leaveRoomAsMember } from './game/net/roomService';
 import { hasSkinUnlocked, incrementMissionProgress, type CaseDrop } from './game/rules';
 import { soundManager } from './game/SoundPackManager';
 import { loadProfile, loadSettings, saveProfile, saveSettings } from './game/storage';
@@ -37,12 +39,15 @@ export default function App() {
   const [buyMenuOpen, setBuyMenuOpen] = useState(false);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [matchSession, setMatchSession] = useState(0);
+  const [activeMpSession, setActiveMpSession] = useState<ActiveMultiplayerSession | null>(null);
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const lobbyEngineRef = useRef<LobbyEngine | null>(null);
   const gameEngineRef = useRef<GameEngine | null>(null);
   const profileRef = useRef(profile);
   const settingsRef = useRef(settings);
+  const activeMpSessionRef = useRef<ActiveMultiplayerSession | null>(activeMpSession);
+  activeMpSessionRef.current = activeMpSession;
   const pausedRef = useRef(false);
 
   useEffect(() => {
@@ -126,6 +131,7 @@ export default function App() {
         initialRating: profileRef.current.rating,
         settings: settingsRef.current,
         equippedSkins: profileRef.current.equippedSkins,
+        multiplayer: activeMpSessionRef.current ?? undefined,
         callbacks: {
           onHudUpdate: (snap) => {
             setHud(snap);
@@ -232,7 +238,24 @@ export default function App() {
 
   const handleStartMatch = useCallback(() => {
     (document.activeElement as HTMLElement | null)?.blur?.();
+    activeMpSessionRef.current = null;
+    setActiveMpSession(null);
     setBuyMenuOpen(false);
+    setScreen('playing');
+  }, []);
+
+  const handleLaunchMultiplayerMatch = useCallback((session: ActiveMultiplayerSession) => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const myMember = session.members.find((m) => m.uid === session.localUid);
+    const assignedTeam: Team = myMember?.team ?? 'CT';
+    activeMpSessionRef.current = session;
+    setActiveMpSession(session);
+    setMode(session.room.mode);
+    setMapId(session.room.mapId);
+    setDifficulty(session.room.botDifficulty);
+    setPreferredTeam(assignedTeam);
+    setBuyMenuOpen(false);
+    setHud(null);
     setScreen('playing');
   }, []);
 
@@ -359,6 +382,16 @@ export default function App() {
       gameEngineRef.current.dispose();
       gameEngineRef.current = null;
     }
+    const mp = activeMpSessionRef.current;
+    if (mp) {
+      if (mp.isHost) {
+        void closeRoomAsHost(mp.room.roomId, mp.room.roomCode);
+      } else {
+        void leaveRoomAsMember(mp.room.roomId, mp.localUid);
+      }
+      activeMpSessionRef.current = null;
+      setActiveMpSession(null);
+    }
     setScreen('title');
   };
 
@@ -391,6 +424,7 @@ export default function App() {
           settings={settings}
           onSettingsChange={setSettings}
           onStartMatch={handleStartMatch}
+          onLaunchMultiplayerMatch={handleLaunchMultiplayerMatch}
           showcaseWeapon={showcaseWeapon}
           onShowcaseWeaponChange={setShowcaseWeapon}
           onInspectSpin={() => lobbyEngineRef.current?.triggerInspectSpin()}

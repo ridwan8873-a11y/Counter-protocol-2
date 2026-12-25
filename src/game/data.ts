@@ -795,6 +795,12 @@ export const DEFAULT_SETTINGS: GameSettings = {
   aimAssist: true,
   gyroEnabled: false,
   showDevTools: false,
+  networkTickRate: 20,
+  backendUrl: '',
+  turnUrl: '',
+  turnUsername: '',
+  turnCredential: '',
+  forceTurnRelay: false,
   crosshair: {
     color: '#F5B700',
     size: 10,

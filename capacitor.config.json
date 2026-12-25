@@ -3,9 +3,12 @@
   "appName": "Counter Protocol 2",
   "webDir": "dist",
   "backgroundColor": "#0B0E14",
+  "server": {
+    "androidScheme": "https"
+  },
   "android": {
     "backgroundColor": "#0B0E14",
-    "allowMixedContent": true,
+    "allowMixedContent": false,
     "captureInput": true,
     "webContentsDebuggingEnabled": false
   }

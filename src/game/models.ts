@@ -656,3 +656,49 @@ export function buildAgentModel(
     c4BackMesh,
   };
 }
+
+/**
+ * Floating 3D nametag sprite so [BOT] actors and live online human players are
+ * immediately distinguishable in multiplayer matches.
+ */
+export function createActorBadgeSprite(
+  label: string,
+  isBot: boolean,
+  team: Team,
+  isFfa = false
+): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 56;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = isBot ? 'rgba(15, 23, 42, 0.78)' : 'rgba(11, 14, 20, 0.88)';
+    ctx.fillRect(8, 10, canvas.width - 16, 36);
+    const borderHex = isBot ? '#94A3B8' : isFfa ? '#F43F5E' : team === 'CT' ? '#38BDF8' : '#F5B700';
+    ctx.strokeStyle = borderHex;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(8, 10, canvas.width - 16, 36);
+
+    ctx.fillStyle = isBot ? '#CBD5E1' : '#FFFFFF';
+    ctx.font = 'bold 21px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const text = isBot && !label.startsWith('[BOT]') ? `[BOT] ${label}` : label;
+    ctx.fillText(text.slice(0, 18), canvas.width / 2, 29);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(1.55, 0.34, 1);
+  sprite.position.set(0, 2.18, 0);
+  sprite.name = 'actor_badge';
+  return sprite;
+}
+

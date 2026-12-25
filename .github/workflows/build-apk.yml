@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android Release APK
 
 on:
   push:
@@ -48,7 +48,17 @@ jobs:
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Build web app (Vite)
+      - name: TypeScript check & Unit Tests
+        run: |
+          npm run lint
+          npx tsx --test src/game/rules.test.ts src/server/turnixService.test.ts firestore.rules.test.ts
+
+      - name: Build web app (Vite Production + Backend URL / fallback TURN)
+        env:
+          VITE_BACKEND_URL: ${{ secrets.VITE_BACKEND_URL }}
+          VITE_TURN_URLS: ${{ secrets.VITE_TURN_URLS }}
+          VITE_TURN_USERNAME: ${{ secrets.VITE_TURN_USERNAME }}
+          VITE_TURN_CREDENTIAL: ${{ secrets.VITE_TURN_CREDENTIAL }}
         run: npm run build
 
       - name: Prepare Capacitor Android project
@@ -57,6 +67,34 @@ jobs:
           rm -rf android
           npx cap add android
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+
+      - name: Prepare Android Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/android/app/release.keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            echo "RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            EPHEMERAL_PASS="cp2releaseci"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias cp2release \
+              -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass "$EPHEMERAL_PASS" -keypass "$EPHEMERAL_PASS" \
+              -dname "CN=Counter Protocol 2, O=Rafka Studios, C=ID"
+            echo "RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=cp2release" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
+          fi
 
       - name: Generate Android launcher icons from game profile image
         run: |
@@ -76,20 +114,20 @@ jobs:
             $IM_CMD "$SRC" -resize "${INNER}x${INNER}" -gravity center -background none -extent "${fgsize}x${fgsize}" -strip "$DIR/ic_launcher_foreground.png"
           done
 
-      - name: Configure Android manifest and adaptive icons
+      - name: Configure Android manifest, permissions, signing & sync
         run: |
           node scripts/configure-android.mjs
           npx cap sync android
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Upload Counter Protocol 2 APK artifact
+      - name: Upload Counter Protocol 2 Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: CounterProtocol2-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: CounterProtocol2-Release-APK
+          path: android/app/build/outputs/apk/release/*.apk
           retention-days: 30
