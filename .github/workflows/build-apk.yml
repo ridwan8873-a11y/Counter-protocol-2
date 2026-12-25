@@ -25,8 +25,22 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android SDK (use preinstalled SDK)
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Using Android SDK at: $SDK_DIR"
+          SDKMGR=""
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMGR="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMGR="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [ -n "$SDKMGR" ]; then
+            echo "Found sdkmanager: $SDKMGR"
+            yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Install ImageMagick for Android icons
         run: sudo apt-get update && sudo apt-get install -y imagemagick
@@ -42,19 +56,24 @@ jobs:
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
           rm -rf android
           npx cap add android
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
       - name: Generate Android launcher icons from game profile image
         run: |
+          IM_CMD="convert"
+          if command -v magick >/dev/null 2>&1; then
+            IM_CMD="magick"
+          fi
           SRC="public/icons/icon-512.png"
           RES="android/app/src/main/res"
           for entry in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
             IFS=':' read -r dpi size fgsize <<< "$entry"
             DIR="$RES/mipmap-$dpi"
             mkdir -p "$DIR"
-            convert "$SRC" -resize "${size}x${size}" -gravity center -background '#0B0E14' -extent "${size}x${size}" -flatten -strip "$DIR/ic_launcher.png"
-            convert "$SRC" -resize "${size}x${size}" -gravity center -background '#0B0E14' -extent "${size}x${size}" -flatten -strip "$DIR/ic_launcher_round.png"
+            $IM_CMD "$SRC" -resize "${size}x${size}" -gravity center -background '#0B0E14' -extent "${size}x${size}" -flatten -strip "$DIR/ic_launcher.png"
+            $IM_CMD "$SRC" -resize "${size}x${size}" -gravity center -background '#0B0E14' -extent "${size}x${size}" -flatten -strip "$DIR/ic_launcher_round.png"
             INNER=$(( fgsize * 68 / 100 ))
-            convert "$SRC" -resize "${INNER}x${INNER}" -gravity center -background none -extent "${fgsize}x${fgsize}" -strip "$DIR/ic_launcher_foreground.png"
+            $IM_CMD "$SRC" -resize "${INNER}x${INNER}" -gravity center -background none -extent "${fgsize}x${fgsize}" -strip "$DIR/ic_launcher_foreground.png"
           done
 
       - name: Configure Android manifest and adaptive icons
