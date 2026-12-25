@@ -76,7 +76,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           KEYSTORE_PATH="$GITHUB_WORKSPACE/android/app/release.keystore"
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
             echo "RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
             echo "RELEASE_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
@@ -114,10 +114,10 @@ jobs:
             $IM_CMD "$SRC" -resize "${INNER}x${INNER}" -gravity center -background none -extent "${fgsize}x${fgsize}" -strip "$DIR/ic_launcher_foreground.png"
           done
 
-      - name: Configure Android manifest, permissions, signing & sync
+      - name: Sync Capacitor & configure Android manifest, permissions, signing
         run: |
-          node scripts/configure-android.mjs
           npx cap sync android
+          node scripts/configure-android.mjs
 
       - name: Build Signed Release APK
         working-directory: android

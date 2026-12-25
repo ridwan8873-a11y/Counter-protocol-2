@@ -49,22 +49,35 @@ if (fs.existsSync(manifestPath)) {
 if (fs.existsSync(appBuildGradlePath) && process.env.RELEASE_STORE_FILE) {
   let gradle = fs.readFileSync(appBuildGradlePath, 'utf8');
   if (!gradle.includes('signingConfigs')) {
-    const signingBlock = `
-    signingConfigs {
-        release {
-            storeFile file(System.getenv("RELEASE_STORE_FILE"))
-            storePassword System.getenv("RELEASE_STORE_PASSWORD")
-            keyAlias System.getenv("RELEASE_KEY_ALIAS")
-            keyPassword System.getenv("RELEASE_KEY_PASSWORD")
-        }
-    }`;
-    gradle = gradle.replace(/(buildTypes\s*\{)/, `${signingBlock}\n    $1`);
-    gradle = gradle.replace(
+    const buildTypesIdx = gradle.indexOf('buildTypes');
+    if (buildTypesIdx === -1) {
+      throw new Error('Could not find buildTypes block in android/app/build.gradle');
+    }
+
+    // 1. Add signingConfig inside buildTypes -> release BEFORE inserting signingConfigs
+    const beforeBuildTypes = gradle.slice(0, buildTypesIdx);
+    const fromBuildTypes = gradle.slice(buildTypesIdx).replace(
       /(release\s*\{)/,
       '$1\n            signingConfig signingConfigs.release'
     );
+    gradle = beforeBuildTypes + fromBuildTypes;
+
+    // 2. Insert signingConfigs right before buildTypes
+    const signingBlock = `    signingConfigs {
+        release {
+            def ksPath = System.getenv("RELEASE_STORE_FILE")
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword System.getenv("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }\n`;
+    gradle = gradle.replace(/(buildTypes\s*\{)/, `${signingBlock}    $1`);
+
     fs.writeFileSync(appBuildGradlePath, gradle, 'utf8');
-    console.log('Configured Android Release signingConfigs in app/build.gradle');
+    console.log('Configured Android Release signingConfigs & buildTypes.release in app/build.gradle');
   }
 }
 
