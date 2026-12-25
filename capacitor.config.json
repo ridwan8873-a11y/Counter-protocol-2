@@ -1,0 +1,12 @@
+{
+  "appId": "com.rafkastudios.counterprotocol2",
+  "appName": "Counter Protocol 2",
+  "webDir": "dist",
+  "backgroundColor": "#0B0E14",
+  "android": {
+    "backgroundColor": "#0B0E14",
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}
